@@ -7,7 +7,6 @@ import { EntityManager } from './entities';
 import { createLanWorld, deleteLanWorld, fetchServerInfo, MultiplayerClient } from './multiplayer';
 import { RemotePlayerManager } from './remotePlayers';
 import { createTextureAtlas, TextureAtlas } from './textures';
-import { TutorialManager } from './tutorial';
 import { BlockType, GameMode, ItemId, ServerInfo } from './types';
 import { GameUI } from './ui';
 import { SEA_LEVEL, VoxelWorld } from './world';
@@ -35,7 +34,6 @@ export class MinecraftGame {
   private world: VoxelWorld;
   private entities: EntityManager;
   private inventory: Inventory;
-  private tutorial: TutorialManager;
   private antiAddiction: AntiAddictionManager;
   private ui: GameUI;
   private mp: MultiplayerClient;
@@ -76,7 +74,6 @@ export class MinecraftGame {
   private hunger = 10;
   private oxygen = 10;
   private mode: GameMode = 'survival';
-  private moveAccum = 0;
   private stepAccum = 0;
   private wasInWater = false;
 
@@ -173,7 +170,7 @@ export class MinecraftGame {
     this.highlightBox.visible = false;
     this.scene.add(this.highlightBox);
 
-    // World, Inventory, Entities, Tutorial
+    // World, Inventory, Entities
     this.world = new VoxelWorld(202612, this.atlas);
     this.scene.add(this.world.group);
 
@@ -190,10 +187,9 @@ export class MinecraftGame {
     }
 
     this.inventory = new Inventory();
-    this.tutorial = new TutorialManager();
     this.antiAddiction = new AntiAddictionManager();
 
-    this.ui = new GameUI(uiRoot, this.atlas, this.inventory, this.tutorial, this.antiAddiction, {
+    this.ui = new GameUI(uiRoot, this.atlas, this.inventory, this.antiAddiction, {
       onStartGame: (mode, resetWorld) => this.startGame(mode, resetWorld),
       onStartMultiplayer: (mode, playerName, worldId) => this.startMultiplayerGame(mode, playerName, worldId),
       onCreateLanWorld: (name, seed) => this.handleCreateLanWorld(name, seed),
@@ -296,6 +292,7 @@ export class MinecraftGame {
         }
       },
       onToggleFullscreen: () => this.toggleFullscreen(),
+      onReturnToMainMenu: () => this.returnToMainMenu(),
     });
 
     this.antiAddiction.onWarning = (msg) => {
@@ -326,11 +323,6 @@ export class MinecraftGame {
       this.ui.selectStartWorld(urlWorldId);
     }
     this.startServerInfoPolling();
-
-    this.tutorial.onStepCompleted = (step) => {
-      this.ui.renderTutorial();
-      this.ui.showToast(`🎉 完成引导：${step.title}`);
-    };
 
     // Pre-generate spawn chunks so background behind start screen is already alive!
     this.world.updateChunksAround(0, 0, 4);
@@ -401,6 +393,30 @@ export class MinecraftGame {
     this.startMultiplayerGame(this.mode, this.playerName, worldId);
   }
 
+  private returnToMainMenu() {
+    if (!this.started) return;
+    this.saveGame();
+    this.started = false;
+    this.clearInputState();
+    this.isFlying = false;
+    this.ui.setFlyingTouchVisible(false);
+    this.ui.setMiningProgress(0);
+    this.ui.setTargetPrompt(null);
+    if (this.isMultiplayer) {
+      this.mp.disconnect();
+      this.isMultiplayer = false;
+      this.ui.setMultiplayerUI(false);
+      this.remotePlayers.clear();
+      this.entities.clearRemotePets();
+    }
+    if (document.pointerLockElement) {
+      document.exitPointerLock();
+    }
+    this.ui.showStartScreen();
+    this.startServerInfoPolling();
+    this.ui.showToast('💾 已保存进度并返回主界面');
+  }
+
   private startGame(mode: GameMode, resetWorld: boolean) {
     this.stopServerInfoPolling();
     this.isMultiplayer = false;
@@ -417,12 +433,10 @@ export class MinecraftGame {
     if (resetWorld) {
       localStorage.removeItem(SAVE_KEY);
       this.inventory.giveStarterKit();
-      this.tutorial.load([]);
       this.hp = 10;
       this.hunger = 10;
       this.oxygen = 10;
       this.isFlying = false;
-      this.moveAccum = 0;
       this.stepAccum = 0;
       this.wasInWater = false;
       this.ui.setFlyingTouchVisible(false);
@@ -444,7 +458,6 @@ export class MinecraftGame {
     this.started = true;
     this.userExitedFullscreen = false;
     this.ui.renderHotbar();
-    this.ui.renderTutorial();
     void this.enterFullscreen(true);
     this.requestLock();
   }
@@ -738,7 +751,6 @@ export class MinecraftGame {
     this.started = true;
     this.userExitedFullscreen = false;
     this.ui.renderHotbar();
-    this.ui.renderTutorial();
 
     this.mp.connect(this.playerName, this.mode, this.currentWorldId, {
       onConnected: () => {
@@ -1048,7 +1060,6 @@ export class MinecraftGame {
     if (!canCraft) return;
     if (this.inventory.craft(recipe, hasTable)) {
       sound.playCraft();
-      this.tutorial.complete('craft');
       this.ui.renderHotbar();
       this.ui.renderInventoryAndCrafting(this.hasCraftingTableAvailable());
       this.saveGame();
@@ -1677,7 +1688,6 @@ export class MinecraftGame {
         this.ui.renderHotbar();
       }
     }
-    this.tutorial.complete('mine');
   }
 
   private handleRightClickOrInteract() {
@@ -1694,7 +1704,6 @@ export class MinecraftGame {
       } else if (petRes.action === 'adopted') {
         if (this.mode === 'survival') this.inventory.consumeSelected(1);
         this.ui.renderHotbar();
-        this.tutorial.complete('adopt');
         this.syncSingleOwnedPet(petRes.pet.id);
         this.saveGame();
         this.ui.showToast(`🎉 领养成功！${petRes.pet.name} 现在是你的专属小宠物啦！(按 P 管理)`);
@@ -1778,7 +1787,6 @@ export class MinecraftGame {
             this.inventory.consumeSelected(1);
             this.ui.renderHotbar();
           }
-          this.tutorial.complete('place');
         }
       }
     }
@@ -1811,7 +1819,6 @@ export class MinecraftGame {
 
     if (inWater && !this.wasInWater) {
       sound.playSplash();
-      this.tutorial.complete('ocean');
     }
     this.wasInWater = inWater;
 
@@ -1933,13 +1940,9 @@ export class MinecraftGame {
       this.playerVel.set(0, 0, 0);
     }
 
-    // Track tutorial movement, gentle hunger drain & footstep audio
+    // Gentle hunger drain & footstep audio
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     if (horizSpeed > 0.8) {
-      this.moveAccum += horizSpeed * dt;
-      if (this.moveAccum > 3.5) {
-        this.tutorial.complete('move');
-      }
       if (this.mode === 'survival') {
         this.hunger = Math.max(2, this.hunger - horizSpeed * dt * 0.015);
       }
@@ -2075,7 +2078,6 @@ export class MinecraftGame {
           hp: this.hp,
           hunger: this.hunger,
           inventory: this.inventory.serialize(),
-          tutorial: this.tutorial.serialize(),
           pets: this.entities.serializePets(),
         };
         localStorage.setItem(`${MP_PLAYER_SAVE_KEY}_${this.currentWorldId}`, JSON.stringify(mpData));
@@ -2087,7 +2089,6 @@ export class MinecraftGame {
         hp: this.hp,
         hunger: this.hunger,
         inventory: this.inventory.serialize(),
-        tutorial: this.tutorial.serialize(),
         diffs: this.world.serializeDiffs(),
         pets: this.entities.serializePets(),
       };
@@ -2103,7 +2104,6 @@ export class MinecraftGame {
       const raw = localStorage.getItem(worldKey) ?? (worldId === 'default' ? localStorage.getItem(MP_PLAYER_SAVE_KEY) : null);
       if (!raw) {
         this.inventory.giveStarterKit();
-        this.tutorial.load([]);
         this.hp = 10;
         this.hunger = 10;
         this.oxygen = 10;
@@ -2118,8 +2118,6 @@ export class MinecraftGame {
       this.oxygen = 10;
       if (data.inventory) this.inventory.load(data.inventory);
       else this.inventory.giveStarterKit();
-      if (data.tutorial) this.tutorial.load(data.tutorial);
-      else this.tutorial.load([]);
       if (Array.isArray(data.pets)) {
         for (const p of data.pets) {
           this.entities.spawnPet(p.species, this.playerPos.x + 1.5, this.playerPos.y, this.playerPos.z + 1.5, true, p.name, p.collarColor, p.sitting);
@@ -2127,22 +2125,34 @@ export class MinecraftGame {
       }
     } catch {
       this.inventory.giveStarterKit();
-      this.tutorial.load([]);
     }
   }
 
   private loadGame() {
+    this.world.resetWorld();
+    this.entities.resetAndRespawn(0.5, 0.5);
     try {
       const raw = localStorage.getItem(SAVE_KEY);
-      if (!raw) return;
+      if (!raw) {
+        this.inventory.giveStarterKit();
+        this.hp = 10;
+        this.hunger = 10;
+        this.oxygen = 10;
+        this.world.updateChunksAround(0, 0, 4);
+        this.world.rebuildAllDirtyImmediate();
+        const sy = this.world.getSurfaceY(0.5, 0.5);
+        this.playerPos.set(0.5, sy + 0.2, 0.5);
+        this.playerVel.set(0, 0, 0);
+        return;
+      }
       const data = JSON.parse(raw);
       if (Array.isArray(data.pos) && data.pos.length === 3) {
         this.playerPos.set(data.pos[0], data.pos[1], data.pos[2]);
       }
+      this.playerVel.set(0, 0, 0);
       if (typeof data.hp === 'number') this.hp = data.hp;
       if (typeof data.hunger === 'number') this.hunger = data.hunger;
       if (data.inventory) this.inventory.load(data.inventory);
-      if (data.tutorial) this.tutorial.load(data.tutorial);
       if (data.diffs) {
         this.world.loadDiffs(data.diffs);
       }

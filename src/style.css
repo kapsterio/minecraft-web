@@ -33,6 +33,79 @@ body {
   color: #f8fafc;
 }
 
+/* Custom sleek dark-glass scrollbars */
+.start-card,
+.lan-world-list,
+.chat-messages,
+.modal-box,
+.recipe-list {
+  overscroll-behavior: contain;
+}
+.start-card::-webkit-scrollbar,
+.lan-world-list::-webkit-scrollbar,
+.modal-box::-webkit-scrollbar,
+.recipe-list::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.start-card::-webkit-scrollbar-track,
+.modal-box::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 14px 0;
+}
+.lan-world-list::-webkit-scrollbar-track,
+.recipe-list::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.28);
+  border-radius: 999px;
+}
+.start-card::-webkit-scrollbar-thumb,
+.lan-world-list::-webkit-scrollbar-thumb,
+.modal-box::-webkit-scrollbar-thumb,
+.recipe-list::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.34);
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  transition: background 0.15s ease;
+}
+.start-card::-webkit-scrollbar-thumb:hover,
+.lan-world-list::-webkit-scrollbar-thumb:hover,
+.modal-box::-webkit-scrollbar-thumb:hover,
+.recipe-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.62);
+}
+.start-card::-webkit-scrollbar-corner,
+.lan-world-list::-webkit-scrollbar-corner,
+.modal-box::-webkit-scrollbar-corner,
+.recipe-list::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.chat-messages::-webkit-scrollbar {
+  width: 4px;
+}
+.chat-messages::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-messages::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 999px;
+}
+.chat-messages::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.55);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .start-card,
+  .lan-world-list,
+  .chat-messages,
+  .modal-box,
+  .recipe-list {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+  }
+}
+
 :fullscreen,
 :-webkit-full-screen {
   width: 100%;
@@ -136,79 +209,6 @@ body {
   background: linear-gradient(90deg, #4ade80, #facc15);
 }
 
-/* Top-left Tutorial Card */
-.tutorial-card {
-  position: absolute;
-  top: max(16px, env(safe-area-inset-top));
-  left: max(16px, env(safe-area-inset-left));
-  width: 300px;
-  background: rgba(15, 23, 42, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 14px;
-  padding: 12px 14px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-  pointer-events: auto;
-}
-.tutorial-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 6px;
-}
-.tutorial-badge {
-  font-size: 12px;
-  font-weight: 700;
-  color: #38bdf8;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.tutorial-header-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.tutorial-toggle {
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #e2e8f0;
-  border-radius: 6px;
-  padding: 2px 7px;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.tutorial-toggle:hover {
-  background: rgba(255, 255, 255, 0.22);
-}
-.tutorial-progress {
-  font-size: 11px;
-  background: rgba(56, 189, 248, 0.2);
-  color: #bae6fd;
-  padding: 2px 8px;
-  border-radius: 999px;
-}
-.tutorial-title {
-  font-size: 14px;
-  font-weight: 700;
-  color: #ffffff;
-  margin-bottom: 4px;
-}
-.tutorial-desc {
-  font-size: 12px;
-  line-height: 1.5;
-  color: #cbd5e1;
-}
-.tutorial-hint {
-  margin-top: 8px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  background: rgba(250, 204, 21, 0.14);
-  border: 1px solid rgba(250, 204, 21, 0.28);
-  color: #fde047;
-  font-size: 11.5px;
-}
-
 /* Top-right Status Pill */
 .top-right-hud {
   position: absolute;
@@ -245,27 +245,6 @@ body.no-fullscreen .desktop-fs-only {
   box-shadow: 0 4px 16px rgba(14, 165, 233, 0.35);
   display: none;
 }
-.shortcut-bar {
-  background: rgba(15, 23, 42, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 10px;
-  padding: 6px 10px;
-  font-size: 11px;
-  color: #cbd5e1;
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  max-width: 310px;
-  justify-content: flex-end;
-}
-.shortcut-bar kbd {
-  background: rgba(255, 255, 255, 0.14);
-  padding: 1px 5px;
-  border-radius: 4px;
-  font-family: inherit;
-  color: #fff;
-  font-weight: 600;
-}
 
 .mp-only {
   display: none !important;
@@ -275,9 +254,6 @@ body.is-multiplayer .mp-only {
 }
 body.is-multiplayer .chat-box.mp-only {
   display: flex !important;
-}
-body.is-multiplayer .shortcut-bar .mp-only {
-  display: inline !important;
 }
 
 .mp-badge {
@@ -394,7 +370,7 @@ body.is-multiplayer .shortcut-bar .mp-only {
   gap: 6px;
   max-height: 170px;
   overflow-y: auto;
-  padding-right: 2px;
+  padding-right: 4px;
 }
 .lan-world-item {
   display: flex;
@@ -538,6 +514,7 @@ body.is-touch .chat-box {
   gap: 4px;
   max-height: 150px;
   overflow-y: auto;
+  padding-right: 4px;
 }
 .chat-msg {
   background: rgba(15, 23, 42, 0.8);
@@ -882,7 +859,7 @@ body.is-touch .chat-box {
 }
 .feature-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 10px;
   margin-bottom: 20px;
   text-align: left;
@@ -1076,9 +1053,6 @@ body.is-touch .chat-box {
 }
 body.is-touch .touch-controls {
   display: block;
-}
-body.is-touch .shortcut-bar {
-  display: none;
 }
 
 /* Tap / Long-press Screen Mine & Attack Circular Indicator */
@@ -1288,13 +1262,18 @@ body.is-touch .shortcut-bar {
   display: flex;
 }
 
-/* Quick menu strip for touch devices (flows cleanly inside .top-right-hud) */
+/* Quick menu strip for touch devices (top-left of HUD) */
 .touch-quick-bar {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  left: max(16px, env(safe-area-inset-left));
+  max-width: calc(100vw - 180px);
   display: none;
   gap: 6px;
   pointer-events: auto;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: flex-start;
+  z-index: 18;
 }
 body.is-touch .touch-quick-bar {
   display: flex;
@@ -1317,21 +1296,10 @@ body.is-touch .touch-quick-bar {
 
 /* Responsive adjustments for phones & tablets */
 @media (max-width: 900px) {
-  .tutorial-card {
-    width: 225px;
-    padding: 8px 10px;
+  .touch-quick-bar {
     top: max(10px, env(safe-area-inset-top));
     left: max(10px, env(safe-area-inset-left));
-  }
-  .tutorial-title {
-    font-size: 12.5px;
-  }
-  .tutorial-desc {
-    font-size: 11px;
-  }
-  .tutorial-hint {
-    font-size: 10.5px;
-    margin-top: 5px;
+    max-width: calc(100vw - 160px);
   }
   .top-right-hud {
     top: max(10px, env(safe-area-inset-top));
@@ -1387,7 +1355,7 @@ body.is-touch .touch-quick-bar {
   body.is-touch .chat-box {
     left: max(10px, env(safe-area-inset-left));
     bottom: auto;
-    top: max(124px, calc(env(safe-area-inset-top) + 114px));
+    top: max(96px, calc(env(safe-area-inset-top) + 86px));
     width: min(260px, 60vw);
   }
   body.is-touch .chat-messages {
@@ -1426,7 +1394,7 @@ body.is-touch .touch-quick-bar {
     font-size: 15px;
   }
   .feature-grid {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: 8px;
     margin-bottom: 12px;
   }
@@ -1434,7 +1402,7 @@ body.is-touch .touch-quick-bar {
     padding: 14px 18px;
   }
   body.is-touch .chat-box {
-    top: max(84px, calc(env(safe-area-inset-top) + 74px));
+    top: max(58px, calc(env(safe-area-inset-top) + 48px));
     width: min(240px, 44vw);
   }
   body.is-touch .chat-messages {

@@ -10,7 +10,6 @@ import {
 import { BLOCKS, ITEMS } from './blocks';
 import { HOTBAR_SIZE, Inventory, RECIPES } from './crafting';
 import { TextureAtlas } from './textures';
-import { TutorialManager } from './tutorial';
 import {
   BiomeType,
   ChatMessage,
@@ -67,13 +66,13 @@ export interface UIHooks {
   onOpenAntiAddiction: () => void;
   onAntiAddictionUnlocked: () => void;
   onToggleFullscreen: () => void;
+  onReturnToMainMenu: () => void;
 }
 
 export class GameUI {
   private root: HTMLElement;
   private atlas: TextureAtlas;
   private inventory: Inventory;
-  private tutorial: TutorialManager;
   private antiAddiction: AntiAddictionManager;
   private hooks: UIHooks;
 
@@ -81,7 +80,6 @@ export class GameUI {
   private hotbarEl!: HTMLElement;
   private selectedNameEl!: HTMLElement;
   private vitalsEl!: HTMLElement;
-  private tutorialCardEl!: HTMLElement;
   private statusPillEl!: HTMLElement;
   private oceanBadgeEl!: HTMLElement;
   private targetPromptEl!: HTMLElement;
@@ -196,19 +194,16 @@ export class GameUI {
     root: HTMLElement,
     atlas: TextureAtlas,
     inventory: Inventory,
-    tutorial: TutorialManager,
     antiAddiction: AntiAddictionManager,
     hooks: UIHooks
   ) {
     this.root = root;
     this.atlas = atlas;
     this.inventory = inventory;
-    this.tutorial = tutorial;
     this.antiAddiction = antiAddiction;
     this.hooks = hooks;
     this.buildDOM();
     this.renderHotbar();
-    this.renderTutorial();
     this.updateAntiAddictionUI();
   }
 
@@ -221,35 +216,21 @@ export class GameUI {
       <div class="mining-bar-wrap" id="mining-bar-wrap"><div class="mining-bar-fill" id="mining-bar-fill"></div></div>
       <div class="toast-container" id="toast-container"></div>
 
-      <div class="tutorial-card" id="tutorial-card"></div>
+      <div class="touch-quick-bar">
+        <button class="touch-pill-btn" id="touch-btn-inv">🎒 背包</button>
+        <button class="touch-pill-btn" id="touch-btn-pets">🐾 宠物</button>
+        <button class="touch-pill-btn mp-only" id="touch-btn-players">🌐 联机</button>
+        <button class="touch-pill-btn mp-only" id="touch-btn-chat">💬</button>
+        <button class="touch-pill-btn" id="touch-btn-mode">✨ 模式</button>
+        <button class="touch-pill-btn" id="touch-btn-guide">📖</button>
+        <button class="touch-pill-btn" id="touch-btn-pause">⏸️</button>
+      </div>
 
       <div class="top-right-hud">
         <div class="status-pill" id="status-pill">☀️ 白天 · 🌿 青青草原</div>
         <button class="aa-badge" id="aa-badge" type="button" title="点击查看防沉迷与家长设置">🛡️ 今日剩 60:00</button>
         <button class="mp-badge mp-only" id="mp-badge" type="button">🌐 联机在线 1 人</button>
         <div class="ocean-safe-badge" id="ocean-safe-badge">🛡️ 安全海洋区域 · 无任何怪物 · 畅游看鱼</div>
-        <div class="touch-quick-bar">
-          <button class="touch-pill-btn" id="touch-btn-inv">🎒 背包</button>
-          <button class="touch-pill-btn" id="touch-btn-pets">🐾 宠物</button>
-          <button class="touch-pill-btn mp-only" id="touch-btn-players">🌐 联机</button>
-          <button class="touch-pill-btn mp-only" id="touch-btn-chat">💬</button>
-          <button class="touch-pill-btn" id="touch-btn-mode">✨ 模式</button>
-          <button class="touch-pill-btn" id="touch-btn-guide">📖</button>
-          <button class="touch-pill-btn" id="touch-btn-pause">⏸️</button>
-        </div>
-        <div class="shortcut-bar">
-          <span><kbd>WASD</kbd> 移动</span>
-          <span><kbd>左键</kbd> 挖掘</span>
-          <span><kbd>右键/F</kbd> 放置/领养</span>
-          <span><kbd>E</kbd> 背包合成</span>
-          <span><kbd>P</kbd> 宠物</span>
-          <span class="mp-only"><kbd>T</kbd> 聊天</span>
-          <span class="mp-only"><kbd>U</kbd> 联机</span>
-          <span><kbd>H</kbd> 教程</span>
-          <span><kbd>M</kbd> 切换模式</span>
-          <span><kbd>V</kbd>/<kbd>F11</kbd> 全屏</span>
-          <span><kbd>ESC</kbd> 暂停</span>
-        </div>
       </div>
 
       <div class="chat-box mp-only" id="chat-box">
@@ -305,10 +286,6 @@ export class GameUI {
           <div class="game-logo">我的世界 · Mac 萌宠海洋版</div>
           <div class="game-subtitle">经典 3D 沙盒建造与生存体验 · 专为 Mac 触控板与键鼠优化</div>
           <div class="feature-grid">
-            <div class="feature-item">
-              <h4>🧭 交互式新手引导</h4>
-              <p>内置 6 步实时任务引导，从采集、合成到建房一步步上手，随时按 H 查看指南。</p>
-            </div>
             <div class="feature-item">
               <h4>🌊 无怪物安全海洋</h4>
               <p>大海里绝对不会刷新怪物！只有五彩珊瑚、海草、热带鱼、海龟和可爱海豚陪伴畅游。</p>
@@ -471,7 +448,8 @@ export class GameUI {
             <button class="btn" id="btn-toggle-mode">🔄 切换 生存 / 创造模式</button>
             <button class="btn btn-secondary" id="btn-save-game">💾 立即保存世界与宠物</button>
             <button class="btn btn-secondary" id="btn-open-aa-pause">🛡️ 防沉迷与家长设置</button>
-            <button class="btn btn-secondary" id="btn-open-guide-pause">📖 查看新手教程</button>
+            <button class="btn btn-secondary" id="btn-open-guide-pause">📖 查看操作指南</button>
+            <button class="btn btn-secondary" id="btn-return-main-menu">🏠 保存并返回主界面</button>
           </div>
         </div>
       </div>
@@ -613,7 +591,6 @@ export class GameUI {
     this.hotbarEl = this.root.querySelector('#hotbar')!;
     this.selectedNameEl = this.root.querySelector('#selected-item-name')!;
     this.vitalsEl = this.root.querySelector('#vitals-row')!;
-    this.tutorialCardEl = this.root.querySelector('#tutorial-card')!;
     this.statusPillEl = this.root.querySelector('#status-pill')!;
     this.oceanBadgeEl = this.root.querySelector('#ocean-safe-badge')!;
     this.targetPromptEl = this.root.querySelector('#target-prompt')!;
@@ -852,6 +829,9 @@ export class GameUI {
     this.root.querySelector('#btn-open-guide-pause')!.addEventListener('click', () => {
       this.openModal('guide');
     });
+    this.root.querySelector('#btn-return-main-menu')!.addEventListener('click', () => {
+      this.hooks.onReturnToMainMenu();
+    });
     this.root.querySelector('#btn-open-players-pause')!.addEventListener('click', () => {
       this.hooks.onOpenPlayers();
     });
@@ -984,50 +964,6 @@ export class GameUI {
       card.querySelector('.btn-tp')!.addEventListener('click', () => this.hooks.onTeleportPet(p.id));
       this.petListEl.appendChild(card);
     }
-  }
-
-  public renderTutorial() {
-    const step = this.tutorial.getCurrentStep();
-    const prog = this.tutorial.getProgress();
-    const collapsed = this.tutorial.collapsed;
-    const toggleBtn = `<button class="tutorial-toggle" id="tutorial-toggle-btn" title="${collapsed ? '展开引导' : '收起引导'}">${collapsed ? '展开' : '收起'}</button>`;
-
-    if (!step) {
-      this.tutorialCardEl.innerHTML = `
-        <div class="tutorial-header">
-          <div class="tutorial-badge">🎉 新手引导全部完成！</div>
-          <div class="tutorial-header-right">
-            <span class="tutorial-progress">${prog.done}/${prog.total}</span>
-            ${toggleBtn}
-          </div>
-        </div>
-        ${collapsed ? '' : '<div class="tutorial-desc">你已经掌握了挖掘、建造、合成、领养宠物和探索安全海洋！随时按 <b>H</b> 查看指南或按 <b>P</b> 管理宠物。</div>'}
-      `;
-    } else {
-      this.tutorialCardEl.innerHTML = `
-        <div class="tutorial-header">
-          <div class="tutorial-badge">🧭 新手引导任务</div>
-          <div class="tutorial-header-right">
-            <span class="tutorial-progress">${prog.done}/${prog.total}</span>
-            ${toggleBtn}
-          </div>
-        </div>
-        ${
-          collapsed
-            ? ''
-            : `
-          <div class="tutorial-title">${step.title}</div>
-          <div class="tutorial-desc">${step.description}</div>
-          <div class="tutorial-hint">👉 ${step.hint}</div>
-        `
-        }
-      `;
-    }
-
-    this.tutorialCardEl.querySelector('#tutorial-toggle-btn')?.addEventListener('click', () => {
-      this.tutorial.collapsed = !this.tutorial.collapsed;
-      this.renderTutorial();
-    });
   }
 
   public updateVitals(hp: number, hunger: number, oxygen: number, mode: GameMode, inWater: boolean) {
@@ -1821,6 +1757,13 @@ export class GameUI {
         this.renderLockContent(status);
       }
     }
+  }
+
+  public showStartScreen() {
+    this.startScreen.style.display = 'flex';
+    this.closeAllModals();
+    this.activeModal = 'start';
+    this.updateAntiAddictionUI();
   }
 
   public closeAllModals(force = false) {

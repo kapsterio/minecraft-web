@@ -123,11 +123,6 @@ class SoundEngine {
     }
   }
 
-  playTutorialComplete() {
-    this.playTone(587.33, 880, 0.14, 'sine', 0.14);
-    setTimeout(() => this.playTone(880, 1174.66, 0.22, 'sine', 0.14), 120);
-  }
-
   playHurt() {
     this.playTone(190, 75, 0.18, 'sawtooth', 0.15);
   }

@@ -112,14 +112,6 @@ export interface PetSummary {
   z: number;
 }
 
-export interface TutorialStep {
-  id: string;
-  title: string;
-  description: string;
-  hint: string;
-  completed: boolean;
-}
-
 export interface RemotePlayerData {
   id: string;
   name: string;
