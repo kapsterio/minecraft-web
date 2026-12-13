@@ -1,0 +1,19 @@
+{
+  "name": "minecraft-mac-edition",
+  "version": "1.0.0",
+  "description": "A Minecraft-inspired 3D voxel game for Mac with guided tutorials, monster-free oceans, and adoptable pets",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173",
+    "build": "tsc && vite build",
+    "preview": "vite preview --port 4173"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.0"
+  }
+}
