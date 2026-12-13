@@ -59,6 +59,10 @@ export class MinecraftGame {
   private readonly daySkyColor = new THREE.Color('#7ec8f8');
   private readonly nightSkyColor = new THREE.Color('#0f172a');
   private readonly currentSkyColor = new THREE.Color('#87ceeb');
+  private readonly tmpEyePos = new THREE.Vector3();
+  private readonly tmpLookDir = new THREE.Vector3();
+  private readonly tmpLookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpMoveDir = new THREE.Vector3();
 
   // Player state
   private playerPos = new THREE.Vector3(0.5, 28, 0.5);
@@ -1610,14 +1614,12 @@ export class MinecraftGame {
   }
 
   private getEyePosition(): THREE.Vector3 {
-    return new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.55, this.playerPos.z);
+    return this.tmpEyePos.set(this.playerPos.x, this.playerPos.y + 1.55, this.playerPos.z);
   }
 
   private getLookDirection(): THREE.Vector3 {
-    const dir = new THREE.Vector3(0, 0, -1);
-    const euler = new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ');
-    dir.applyEuler(euler);
-    return dir.normalize();
+    this.tmpLookEuler.set(this.pitch, this.yaw, 0, 'YXZ');
+    return this.tmpLookDir.set(0, 0, -1).applyEuler(this.tmpLookEuler).normalize();
   }
 
   private handleLeftClickInstant(fromTap = false) {
@@ -1838,7 +1840,7 @@ export class MinecraftGame {
 
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
-    const moveDir = new THREE.Vector3(
+    const moveDir = this.tmpMoveDir.set(
       -sinY * forward + cosY * right,
       0,
       -cosY * forward - sinY * right

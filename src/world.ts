@@ -109,8 +109,8 @@ const FACES: {
   },
 ];
 
-function chunkKey(cx: number, cz: number): string {
-  return `${cx},${cz}`;
+function chunkKey(cx: number, cz: number): number {
+  return (cx + 100000) * 200001 + (cz + 100000);
 }
 
 function posKey(x: number, y: number, z: number): string {
@@ -120,12 +120,15 @@ function posKey(x: number, y: number, z: number): string {
 export class VoxelWorld {
   public seed: number;
   public readonly group = new THREE.Group();
-  private chunks = new Map<string, ChunkData>();
-  private dirtyChunks = new Set<string>();
-  private activeKeys = new Set<string>();
+  private chunks = new Map<number, ChunkData>();
+  private dirtyChunks = new Set<number>();
+  private activeKeys = new Set<number>();
   private lastCenterCx: number | null = null;
   private lastCenterCz: number | null = null;
   private lastRenderDistance = -1;
+  private cachedChunkCx = NaN;
+  private cachedChunkCz = NaN;
+  private cachedChunk: ChunkData | null = null;
   private modifiedBlocks = new Map<string, BlockType>();
   private heightNoise: Noise2D;
   private biomeNoise: Noise2D;
@@ -210,6 +213,9 @@ export class VoxelWorld {
     this.generateChunk(chunk);
     this.chunks.set(key, chunk);
     this.dirtyChunks.add(key);
+    if (cx === this.cachedChunkCx && cz === this.cachedChunkCz) {
+      this.cachedChunk = chunk;
+    }
 
     // Apply any saved player modifications in this chunk
     const startX = cx * CHUNK_SIZE;
@@ -336,17 +342,25 @@ export class VoxelWorld {
   }
 
   public getBlock(wx: number, wy: number, wz: number): BlockType {
-    const x = Math.floor(wx);
     const y = Math.floor(wy);
-    const z = Math.floor(wz);
     if (y < 0 || y >= WORLD_HEIGHT) return BlockType.Air;
+    const x = Math.floor(wx);
+    const z = Math.floor(wz);
     const cx = Math.floor(x / CHUNK_SIZE);
     const cz = Math.floor(z / CHUNK_SIZE);
-    const chunk = this.chunks.get(chunkKey(cx, cz));
+    let chunk: ChunkData | undefined | null;
+    if (cx === this.cachedChunkCx && cz === this.cachedChunkCz) {
+      chunk = this.cachedChunk;
+    } else {
+      chunk = this.chunks.get(chunkKey(cx, cz)) ?? null;
+      this.cachedChunkCx = cx;
+      this.cachedChunkCz = cz;
+      this.cachedChunk = chunk;
+    }
     if (!chunk) return BlockType.Air;
-    const lx = ((x % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
-    const lz = ((z % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
-    return chunk.blocks[this.getIndex(lx, y, lz)] as BlockType;
+    const lx = x - cx * CHUNK_SIZE;
+    const lz = z - cz * CHUNK_SIZE;
+    return chunk.blocks[(y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx] as BlockType;
   }
 
   public setBlock(wx: number, wy: number, wz: number, block: BlockType, recordDiff = true): boolean {
@@ -486,6 +500,11 @@ export class VoxelWorld {
             }
             this.chunks.delete(key);
             this.dirtyChunks.delete(key);
+            if (this.cachedChunk === chunk) {
+              this.cachedChunkCx = NaN;
+              this.cachedChunkCz = NaN;
+              this.cachedChunk = null;
+            }
             continue;
           }
         }
@@ -550,6 +569,32 @@ export class VoxelWorld {
 
     const startX = chunk.cx * CHUNK_SIZE;
     const startZ = chunk.cz * CHUNK_SIZE;
+    const blocks = chunk.blocks;
+    const chunkPX = this.chunks.get(chunkKey(chunk.cx + 1, chunk.cz))?.blocks ?? null;
+    const chunkNX = this.chunks.get(chunkKey(chunk.cx - 1, chunk.cz))?.blocks ?? null;
+    const chunkPZ = this.chunks.get(chunkKey(chunk.cx, chunk.cz + 1))?.blocks ?? null;
+    const chunkNZ = this.chunks.get(chunkKey(chunk.cx, chunk.cz - 1))?.blocks ?? null;
+
+    const getFastBlock = (lx: number, y: number, lz: number): BlockType => {
+      if (y < 0 || y >= WORLD_HEIGHT) return BlockType.Air;
+      if (lx >= 0 && lx < CHUNK_SIZE && lz >= 0 && lz < CHUNK_SIZE) {
+        return blocks[(y * CHUNK_SIZE + lz) * CHUNK_SIZE + lx] as BlockType;
+      }
+      if (lz >= 0 && lz < CHUNK_SIZE) {
+        if (lx === CHUNK_SIZE && chunkPX) return chunkPX[(y * CHUNK_SIZE + lz) * CHUNK_SIZE] as BlockType;
+        if (lx === -1 && chunkNX) return chunkNX[(y * CHUNK_SIZE + lz) * CHUNK_SIZE + (CHUNK_SIZE - 1)] as BlockType;
+      }
+      if (lx >= 0 && lx < CHUNK_SIZE) {
+        if (lz === CHUNK_SIZE && chunkPZ) return chunkPZ[y * CHUNK_SIZE * CHUNK_SIZE + lx] as BlockType;
+        if (lz === -1 && chunkNZ) return chunkNZ[(y * CHUNK_SIZE + (CHUNK_SIZE - 1)) * CHUNK_SIZE + lx] as BlockType;
+      }
+      return this.getBlock(startX + lx, y, startZ + lz);
+    };
+
+    const isFastSolid = (lx: number, y: number, lz: number): boolean => {
+      const bt = getFastBlock(lx, y, lz);
+      return bt !== BlockType.Air && !BLOCKS[bt].nonSolid;
+    };
 
     const pushCrossPlant = (wx: number, y: number, wz: number, texName: string) => {
       const uv = this.atlas.getUV(texName);
@@ -614,10 +659,10 @@ export class VoxelWorld {
           const isWater = bt === BlockType.Water;
 
           for (const face of FACES) {
-            const nx = wx + face.dir[0];
+            const nlx = lx + face.dir[0];
             const ny = y + face.dir[1];
-            const nz = wz + face.dir[2];
-            const neighbor = this.getBlock(nx, ny, nz);
+            const nlz = lz + face.dir[2];
+            const neighbor = getFastBlock(nlx, ny, nlz);
 
             if (isWater) {
               if (neighbor === BlockType.Water) continue;
@@ -639,10 +684,11 @@ export class VoxelWorld {
             const colArr = isWater ? wCol : sCol;
             const idxArr = isWater ? wIdx : sIdx;
 
+            const waterTopOpen = isWater && getFastBlock(lx, y + 1, lz) !== BlockType.Water;
             const base = posArr.length / 3;
             for (const c of face.corners) {
               let cy = c[1];
-              if (isWater && cy === 1 && this.getBlock(wx, y + 1, wz) !== BlockType.Water) {
+              if (waterTopOpen && cy === 1) {
                 cy = 0.88;
               }
               posArr.push(wx + c[0], y + cy, wz + c[2]);
@@ -653,9 +699,9 @@ export class VoxelWorld {
               if (!isWater && face.faceType === 'top') {
                 const ox = c[0] === 0 ? -1 : 1;
                 const oz = c[2] === 0 ? -1 : 1;
-                const s1 = this.isSolid(wx + ox, y + 1, wz) ? 1 : 0;
-                const s2 = this.isSolid(wx, y + 1, wz + oz) ? 1 : 0;
-                const s3 = this.isSolid(wx + ox, y + 1, wz + oz) ? 1 : 0;
+                const s1 = isFastSolid(lx + ox, y + 1, lz) ? 1 : 0;
+                const s2 = isFastSolid(lx, y + 1, lz + oz) ? 1 : 0;
+                const s3 = isFastSolid(lx + ox, y + 1, lz + oz) ? 1 : 0;
                 const occ = s1 && s2 ? 3 : s1 + s2 + s3;
                 ao *= 1 - occ * 0.12;
               }
@@ -694,6 +740,7 @@ export class VoxelWorld {
       geo.setAttribute('color', new THREE.Float32BufferAttribute(wCol, 3));
       geo.setIndex(wIdx);
       const mesh = new THREE.Mesh(geo, this.waterMaterial);
+      mesh.frustumCulled = true;
       mesh.renderOrder = 2;
       this.group.add(mesh);
       chunk.waterMesh = mesh;
@@ -830,5 +877,8 @@ export class VoxelWorld {
     this.lastCenterCx = null;
     this.lastCenterCz = null;
     this.lastRenderDistance = -1;
+    this.cachedChunkCx = NaN;
+    this.cachedChunkCz = NaN;
+    this.cachedChunk = null;
   }
 }

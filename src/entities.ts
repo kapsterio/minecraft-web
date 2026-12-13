@@ -80,13 +80,47 @@ interface LandMob {
   targetYaw?: number;
 }
 
+const SHARED_UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+const SHARED_LAMBERT_MATERIALS = new Map<string, THREE.MeshLambertMaterial>();
+const SHARED_PARTICLE_MATERIALS = new Map<string, THREE.MeshBasicMaterial>();
+const SHARED_MATERIAL_SET = new Set<THREE.Material>();
+
+const _tmpCenter = new THREE.Vector3();
+const _tmpToTarget = new THREE.Vector3();
+
+function getSharedLambertMaterial(color: string | number): THREE.MeshLambertMaterial {
+  const key = String(color);
+  let mat = SHARED_LAMBERT_MATERIALS.get(key);
+  if (!mat) {
+    mat = new THREE.MeshLambertMaterial({ color });
+    SHARED_LAMBERT_MATERIALS.set(key, mat);
+    SHARED_MATERIAL_SET.add(mat);
+  }
+  return mat;
+}
+
+function getSharedParticleMaterial(color: string | number): THREE.MeshBasicMaterial {
+  const key = String(color);
+  let mat = SHARED_PARTICLE_MATERIALS.get(key);
+  if (!mat) {
+    mat = new THREE.MeshBasicMaterial({ color });
+    SHARED_PARTICLE_MATERIALS.set(key, mat);
+    SHARED_MATERIAL_SET.add(mat);
+  }
+  return mat;
+}
+
 function disposeObject3D(obj: THREE.Object3D) {
   obj.traverse((child) => {
     if (child instanceof THREE.Mesh) {
-      child.geometry.dispose();
+      if (child.geometry !== SHARED_UNIT_BOX) {
+        child.geometry.dispose();
+      }
       if (Array.isArray(child.material)) {
-        child.material.forEach((m) => m.dispose());
-      } else {
+        child.material.forEach((m) => {
+          if (!SHARED_MATERIAL_SET.has(m)) m.dispose();
+        });
+      } else if (!SHARED_MATERIAL_SET.has(child.material)) {
         child.material.dispose();
       }
     }
@@ -102,10 +136,11 @@ function setMeshHurtTint(root: THREE.Group, hurt: boolean) {
   });
 }
 
-function makeBox(w: number, h: number, d: number, color: string | number): THREE.Mesh {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  const mat = new THREE.MeshLambertMaterial({ color });
-  return new THREE.Mesh(geo, mat);
+function makeBox(w: number, h: number, d: number, color: string | number, uniqueMaterial = false): THREE.Mesh {
+  const mat = uniqueMaterial ? new THREE.MeshLambertMaterial({ color }) : getSharedLambertMaterial(color);
+  const mesh = new THREE.Mesh(SHARED_UNIT_BOX, mat);
+  mesh.scale.set(w, h, d);
+  return mesh;
 }
 
 function buildPetMesh(species: PetSpecies, collarColor: string) {
@@ -362,13 +397,13 @@ function buildLandMobMesh(kind: 'sheep' | 'zombie') {
   const root = new THREE.Group();
   const legs: THREE.Mesh[] = [];
   if (kind === 'sheep') {
-    const body = makeBox(0.75, 0.62, 1.05, '#f8fafc');
+    const body = makeBox(0.75, 0.62, 1.05, '#f8fafc', true);
     body.position.set(0, 0.72, 0);
     root.add(body);
-    const head = makeBox(0.44, 0.44, 0.48, '#e7d2c0');
+    const head = makeBox(0.44, 0.44, 0.48, '#e7d2c0', true);
     head.position.set(0, 0.92, 0.62);
     root.add(head);
-    const woolCap = makeBox(0.48, 0.2, 0.42, '#ffffff');
+    const woolCap = makeBox(0.48, 0.2, 0.42, '#ffffff', true);
     woolCap.position.set(0, 1.12, 0.56);
     root.add(woolCap);
     const legCoords = [
@@ -378,32 +413,32 @@ function buildLandMobMesh(kind: 'sheep' | 'zombie') {
       [-0.22, 0.24, -0.32],
     ];
     for (const [lx, ly, lz] of legCoords) {
-      const leg = makeBox(0.18, 0.48, 0.18, '#d4b89f');
+      const leg = makeBox(0.18, 0.48, 0.18, '#d4b89f', true);
       leg.position.set(lx, ly, lz);
       root.add(leg);
       legs.push(leg);
     }
   } else {
     // Classic green land zombie
-    const torso = makeBox(0.54, 0.72, 0.3, '#2a9d8f');
+    const torso = makeBox(0.54, 0.72, 0.3, '#2a9d8f', true);
     torso.position.set(0, 1.08, 0);
     root.add(torso);
-    const head = makeBox(0.48, 0.48, 0.48, '#588157');
+    const head = makeBox(0.48, 0.48, 0.48, '#588157', true);
     head.position.set(0, 1.68, 0);
     root.add(head);
-    const eyeL = makeBox(0.08, 0.06, 0.03, '#111111');
+    const eyeL = makeBox(0.08, 0.06, 0.03, '#111111', true);
     eyeL.position.set(0.11, 1.72, 0.24);
     const eyeR = eyeL.clone();
     eyeR.position.x = -0.11;
     root.add(eyeL, eyeR);
 
-    const armL = makeBox(0.2, 0.22, 0.64, '#588157');
+    const armL = makeBox(0.2, 0.22, 0.64, '#588157', true);
     armL.position.set(0.37, 1.28, 0.24);
     const armR = armL.clone();
     armR.position.x = -0.37;
     root.add(armL, armR);
 
-    const legL = makeBox(0.22, 0.72, 0.24, '#3a5a8c');
+    const legL = makeBox(0.22, 0.72, 0.24, '#3a5a8c', true);
     legL.position.set(0.14, 0.36, 0);
     const legR = legL.clone();
     legR.position.x = -0.14;
@@ -419,6 +454,7 @@ export class EntityManager {
   public seaCreatures: SeaCreature[] = [];
   public landMobs: LandMob[] = [];
   private particles: FloatingParticle[] = [];
+  private particlePool: THREE.Mesh[] = [];
   private world: VoxelWorld;
   private idCounter = 1;
   private nightSpawnTimer = 0;
@@ -447,8 +483,11 @@ export class EntityManager {
     this.landMobs = [];
 
     for (const pt of this.particles) {
+      pt.mesh.visible = false;
       this.group.remove(pt.mesh);
-      disposeObject3D(pt.mesh);
+      if (this.particlePool.length < 48) {
+        this.particlePool.push(pt.mesh);
+      }
     }
     this.particles = [];
 
@@ -584,10 +623,20 @@ export class EntityManager {
   }
 
   public spawnParticles(pos: THREE.Vector3, color: string | number, count = 8, rise = true) {
+    const mat = getSharedParticleMaterial(color);
     for (let i = 0; i < count; i++) {
-      const m = makeBox(0.14, 0.14, 0.14, color);
-      m.position.copy(pos).add(
-        new THREE.Vector3((Math.random() - 0.5) * 0.6, Math.random() * 0.5, (Math.random() - 0.5) * 0.6)
+      let m = this.particlePool.pop();
+      if (m) {
+        m.material = mat;
+        m.visible = true;
+      } else {
+        m = new THREE.Mesh(SHARED_UNIT_BOX, mat);
+      }
+      m.scale.setScalar(0.14);
+      m.position.set(
+        pos.x + (Math.random() - 0.5) * 0.6,
+        pos.y + Math.random() * 0.5,
+        pos.z + (Math.random() - 0.5) * 0.6
       );
       this.group.add(m);
       this.particles.push({
@@ -607,11 +656,11 @@ export class EntityManager {
     let best: PetEntity | null = null;
     let bestDist = maxDist;
     for (const pet of this.pets) {
-      const center = pet.pos.clone().add(new THREE.Vector3(0, 0.45, 0));
-      const toPet = center.sub(origin);
-      const dist = toPet.length();
-      if (dist > bestDist) continue;
-      const dot = toPet.normalize().dot(dir);
+      _tmpCenter.set(pet.pos.x, pet.pos.y + 0.45, pet.pos.z);
+      _tmpToTarget.subVectors(_tmpCenter, origin);
+      const dist = _tmpToTarget.length();
+      if (dist > bestDist || dist === 0) continue;
+      const dot = _tmpToTarget.divideScalar(dist).dot(dir);
       if (dot > 0.92) {
         best = pet;
         bestDist = dist;
@@ -665,11 +714,11 @@ export class EntityManager {
   public tryAttackMob(origin: THREE.Vector3, dir: THREE.Vector3, damage: number): boolean {
     for (let i = this.landMobs.length - 1; i >= 0; i--) {
       const mob = this.landMobs[i];
-      const center = mob.pos.clone().add(new THREE.Vector3(0, 0.9, 0));
-      const toMob = center.sub(origin);
-      const dist = toMob.length();
-      if (dist > 4.2) continue;
-      if (toMob.normalize().dot(dir) > 0.9) {
+      _tmpCenter.set(mob.pos.x, mob.pos.y + 0.9, mob.pos.z);
+      _tmpToTarget.subVectors(_tmpCenter, origin);
+      const dist = _tmpToTarget.length();
+      if (dist > 4.2 || dist === 0) continue;
+      if (_tmpToTarget.divideScalar(dist).dot(dir) > 0.9) {
         mob.hp -= damage;
         mob.hurtTimer = 0.25;
         mob.vel.y = 4.5;
@@ -1171,12 +1220,14 @@ export class EntityManager {
       pt.life += dt;
       pt.mesh.position.addScaledVector(pt.vel, dt);
       pt.vel.y -= 3.2 * dt;
-      const s = Math.max(0.01, 1 - pt.life / pt.maxLife);
+      const s = Math.max(0.01, (1 - pt.life / pt.maxLife) * 0.14);
       pt.mesh.scale.setScalar(s);
       if (pt.life >= pt.maxLife) {
+        pt.mesh.visible = false;
         this.group.remove(pt.mesh);
-        pt.mesh.geometry.dispose();
-        (pt.mesh.material as THREE.Material).dispose();
+        if (this.particlePool.length < 48) {
+          this.particlePool.push(pt.mesh);
+        }
         this.particles.splice(i, 1);
       }
     }

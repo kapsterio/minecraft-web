@@ -172,6 +172,15 @@ export class GameUI {
   public touchDownBtn!: HTMLElement;
 
   private selectedSwapSlot: number | null = null;
+  private lastVitalsHtml = '';
+  private lastStatusText = '';
+  private lastOceanVisible: boolean | null = null;
+  private lastTargetPrompt: string | null | undefined = undefined;
+  private lastMiningPct = -2;
+  private lastUnderwater: boolean | null = null;
+  private lastAaBadgeText = '';
+  private lastAaBadgeTone = '';
+  private lastStartAaSummary = '';
   public activeModal:
     | 'none'
     | 'start'
@@ -1022,16 +1031,21 @@ export class GameUI {
   }
 
   public updateVitals(hp: number, hunger: number, oxygen: number, mode: GameMode, inWater: boolean) {
+    let html: string;
     if (mode === 'creative') {
-      this.vitalsEl.innerHTML = `<span style="color:#38bdf8;font-weight:700;">✨ 创造模式 · 无限方块 · 双击空格飞行</span>`;
-      return;
+      html = `<span style="color:#38bdf8;font-weight:700;">✨ 创造模式 · 无限方块 · 双击空格飞行</span>`;
+    } else {
+      const heartCount = Math.max(0, Math.min(5, Math.ceil(hp / 2)));
+      const foodCount = Math.max(0, Math.min(5, Math.ceil(hunger / 2)));
+      const hearts = '❤️'.repeat(heartCount) + '🖤'.repeat(5 - heartCount);
+      const food = '🍗'.repeat(foodCount) + (foodCount < 5 ? `<span style="opacity:0.28">${'🍗'.repeat(5 - foodCount)}</span>` : '');
+      const oxy = inWater ? `<span style="color:#7dd3fc;">🫧 ${Math.max(0, Math.ceil(oxygen * 10))}%</span>` : '';
+      html = `<span>${hearts}</span> ${oxy} <span>${food}</span>`;
     }
-    const heartCount = Math.max(0, Math.min(5, Math.ceil(hp / 2)));
-    const foodCount = Math.max(0, Math.min(5, Math.ceil(hunger / 2)));
-    const hearts = '❤️'.repeat(heartCount) + '🖤'.repeat(5 - heartCount);
-    const food = '🍗'.repeat(foodCount) + (foodCount < 5 ? `<span style="opacity:0.28">${'🍗'.repeat(5 - foodCount)}</span>` : '');
-    const oxy = inWater ? `<span style="color:#7dd3fc;">🫧 ${Math.max(0, Math.ceil(oxygen * 10))}%</span>` : '';
-    this.vitalsEl.innerHTML = `<span>${hearts}</span> ${oxy} <span>${food}</span>`;
+    if (html !== this.lastVitalsHtml) {
+      this.lastVitalsHtml = html;
+      this.vitalsEl.innerHTML = html;
+    }
   }
 
   public updateStatus(
@@ -1044,11 +1058,21 @@ export class GameUI {
     inOcean: boolean
   ) {
     const timeStr = isNight ? '🌙 夜晚' : '☀️ 白天';
-    this.statusPillEl.textContent = `${timeStr} · ${BIOME_LABEL[biome]} · 🐾 ${petCount} · (${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)})`;
-    this.oceanBadgeEl.style.display = inOcean || biome === 'ocean' ? 'block' : 'none';
+    const nextText = `${timeStr} · ${BIOME_LABEL[biome]} · 🐾 ${petCount} · (${Math.floor(x)}, ${Math.floor(y)}, ${Math.floor(z)})`;
+    if (nextText !== this.lastStatusText) {
+      this.lastStatusText = nextText;
+      this.statusPillEl.textContent = nextText;
+    }
+    const showOcean = inOcean || biome === 'ocean';
+    if (showOcean !== this.lastOceanVisible) {
+      this.lastOceanVisible = showOcean;
+      this.oceanBadgeEl.style.display = showOcean ? 'block' : 'none';
+    }
   }
 
   public setTargetPrompt(text: string | null) {
+    if (text === this.lastTargetPrompt) return;
+    this.lastTargetPrompt = text;
     if (text) {
       this.targetPromptEl.textContent = text;
       this.targetPromptEl.style.display = 'block';
@@ -1058,15 +1082,20 @@ export class GameUI {
   }
 
   public setMiningProgress(progress: number) {
-    if (progress > 0 && progress < 1) {
+    const pct = progress > 0 && progress < 1 ? Math.round(progress * 100) : -1;
+    if (pct === this.lastMiningPct) return;
+    this.lastMiningPct = pct;
+    if (pct >= 0) {
       this.miningBarWrap.style.display = 'block';
-      this.miningBarFill.style.width = `${Math.round(progress * 100)}%`;
+      this.miningBarFill.style.width = `${pct}%`;
     } else {
       this.miningBarWrap.style.display = 'none';
     }
   }
 
   public setUnderwater(under: boolean) {
+    if (under === this.lastUnderwater) return;
+    this.lastUnderwater = under;
     this.underwaterEl.style.display = under ? 'block' : 'none';
   }
 
@@ -1727,39 +1756,57 @@ export class GameUI {
   public updateAntiAddictionUI() {
     const status = this.antiAddiction.getStatus();
 
-    // Update top-right HUD badge
-    this.aaBadgeEl.classList.remove('warn', 'critical', 'off');
+    // Update top-right HUD badge only when text or visual tone actually changed
+    let badgeText: string;
+    let badgeTone = '';
     if (!status.enabled) {
-      this.aaBadgeEl.textContent = '🛡️ 防沉迷：已关闭';
-      this.aaBadgeEl.classList.add('off');
+      badgeText = '🛡️ 防沉迷：已关闭';
+      badgeTone = 'off';
     } else if (status.lockReason === 'curfew') {
-      this.aaBadgeEl.textContent = '🌙 夜间宵禁中';
-      this.aaBadgeEl.classList.add('critical');
+      badgeText = '🌙 夜间宵禁中';
+      badgeTone = 'critical';
     } else if (status.lockReason === 'daily_limit') {
-      this.aaBadgeEl.textContent = '⏰ 今日时长已满';
-      this.aaBadgeEl.classList.add('critical');
+      badgeText = '⏰ 今日时长已满';
+      badgeTone = 'critical';
     } else if (status.lockReason === 'rest') {
-      this.aaBadgeEl.textContent = `👀 护眼休息 ${formatDurationMMSS(status.restCountdownSeconds)}`;
-      this.aaBadgeEl.classList.add('warn');
+      badgeText = `👀 护眼休息 ${formatDurationMMSS(status.restCountdownSeconds)}`;
+      badgeTone = 'warn';
     } else if (status.remainingDailySeconds !== null) {
-      this.aaBadgeEl.textContent = `🛡️ 今日剩 ${formatDurationMMSS(status.remainingDailySeconds)}`;
-      if (status.warningLevel === 'critical') this.aaBadgeEl.classList.add('critical');
-      else if (status.warningLevel === 'warn') this.aaBadgeEl.classList.add('warn');
+      badgeText = `🛡️ 今日剩 ${formatDurationMMSS(status.remainingDailySeconds)}`;
+      if (status.warningLevel === 'critical') badgeTone = 'critical';
+      else if (status.warningLevel === 'warn') badgeTone = 'warn';
     } else {
-      this.aaBadgeEl.textContent = `🛡️ 已玩 ${formatDurationMMSS(status.todaySeconds)}`;
+      badgeText = `🛡️ 已玩 ${formatDurationMMSS(status.todaySeconds)}`;
     }
 
-    // Update start screen bar
-    if (!status.enabled) {
-      this.startAaSummaryEl.textContent = '🛡️ 健康防沉迷已关闭（可在家长设置中开启）';
-    } else if (status.lockReason === 'curfew') {
-      this.startAaSummaryEl.textContent = `🌙 夜间宵禁中（${status.curfewLabel}）· 暂不可进入游戏`;
-    } else if (status.lockReason === 'daily_limit') {
-      this.startAaSummaryEl.textContent = `⏰ 今日已玩 ${formatMinutesCN(status.todaySeconds)} · 时长已用完`;
-    } else if (status.remainingDailySeconds !== null) {
-      this.startAaSummaryEl.textContent = `🛡️ 健康防沉迷已开启 · 今日已玩 ${formatMinutesCN(status.todaySeconds)} · 剩余 ${formatMinutesCN(status.remainingDailySeconds)}`;
-    } else {
-      this.startAaSummaryEl.textContent = `🛡️ 健康防沉迷已开启 · 今日已玩 ${formatMinutesCN(status.todaySeconds)}（不限时长）`;
+    if (badgeText !== this.lastAaBadgeText) {
+      this.lastAaBadgeText = badgeText;
+      this.aaBadgeEl.textContent = badgeText;
+    }
+    if (badgeTone !== this.lastAaBadgeTone) {
+      this.lastAaBadgeTone = badgeTone;
+      this.aaBadgeEl.classList.remove('warn', 'critical', 'off');
+      if (badgeTone) this.aaBadgeEl.classList.add(badgeTone);
+    }
+
+    // Update start screen bar only while start screen is visible
+    if (this.startScreen.style.display !== 'none') {
+      let summaryText: string;
+      if (!status.enabled) {
+        summaryText = '🛡️ 健康防沉迷已关闭（可在家长设置中开启）';
+      } else if (status.lockReason === 'curfew') {
+        summaryText = `🌙 夜间宵禁中（${status.curfewLabel}）· 暂不可进入游戏`;
+      } else if (status.lockReason === 'daily_limit') {
+        summaryText = `⏰ 今日已玩 ${formatMinutesCN(status.todaySeconds)} · 时长已用完`;
+      } else if (status.remainingDailySeconds !== null) {
+        summaryText = `🛡️ 健康防沉迷已开启 · 今日已玩 ${formatMinutesCN(status.todaySeconds)} · 剩余 ${formatMinutesCN(status.remainingDailySeconds)}`;
+      } else {
+        summaryText = `🛡️ 健康防沉迷已开启 · 今日已玩 ${formatMinutesCN(status.todaySeconds)}（不限时长）`;
+      }
+      if (summaryText !== this.lastStartAaSummary) {
+        this.lastStartAaSummary = summaryText;
+        this.startAaSummaryEl.textContent = summaryText;
+      }
     }
 
     // Update modals if open
