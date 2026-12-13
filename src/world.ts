@@ -118,7 +118,7 @@ function posKey(x: number, y: number, z: number): string {
 }
 
 export class VoxelWorld {
-  public readonly seed: number;
+  public seed: number;
   public readonly group = new THREE.Group();
   private chunks = new Map<string, ChunkData>();
   private modifiedBlocks = new Map<string, BlockType>();
@@ -740,6 +740,17 @@ export class VoxelWorld {
         if (lz === CHUNK_SIZE - 1) this.markDirty(cx, cz + 1);
       }
     }
+  }
+
+  public setSeed(newSeed: number) {
+    if (this.seed !== newSeed) {
+      this.seed = newSeed;
+      this.heightNoise = new Noise2D(newSeed);
+      this.biomeNoise = new Noise2D(newSeed + 1013);
+      this.detailNoise = new Noise2D(newSeed + 2027);
+      this.treeNoise = new Noise2D(newSeed + 3037);
+    }
+    this.resetWorld();
   }
 
   public resetWorld() {

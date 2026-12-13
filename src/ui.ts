@@ -2,7 +2,17 @@ import { BLOCKS, ITEMS } from './blocks';
 import { HOTBAR_SIZE, Inventory, RECIPES } from './crafting';
 import { TextureAtlas } from './textures';
 import { TutorialManager } from './tutorial';
-import { BiomeType, ChatMessage, GameMode, ItemId, PetSpecies, PetSummary, RemotePlayerData, ServerInfo } from './types';
+import {
+  BiomeType,
+  ChatMessage,
+  GameMode,
+  ItemId,
+  PetSpecies,
+  PetSummary,
+  RemotePlayerData,
+  ServerInfo,
+  WorldSummary,
+} from './types';
 
 const SPECIES_LABEL: Record<PetSpecies, string> = {
   dog: '🐶 小狗',
@@ -22,7 +32,10 @@ const BIOME_LABEL: Record<BiomeType, string> = {
 
 export interface UIHooks {
   onStartGame: (mode: GameMode, resetWorld: boolean) => void;
-  onStartMultiplayer: (mode: GameMode, playerName: string) => void;
+  onStartMultiplayer: (mode: GameMode, playerName: string, worldId: string) => void;
+  onCreateLanWorld: (name: string, seed: string) => Promise<void>;
+  onDeleteLanWorld: (worldId: string) => Promise<void>;
+  onSwitchLanWorld: (worldId: string) => void;
   onResume: () => void;
   onCraft: (recipeId: string) => void;
   onSelectHotbar: (index: number) => void;
@@ -80,6 +93,11 @@ export class GameUI {
   private lanUrlRow!: HTMLElement;
   private lanUrlText!: HTMLElement;
   private btnCopyLanUrl!: HTMLButtonElement;
+  private lanWorldsWrap!: HTMLElement;
+  private lanWorldListEl!: HTMLElement;
+  private lanNewWorldNameInput!: HTMLInputElement;
+  private lanNewWorldSeedInput!: HTMLInputElement;
+  private btnCreateLanWorld!: HTMLButtonElement;
   private joinLanSurvivalBtn!: HTMLButtonElement;
   private joinLanCreativeBtn!: HTMLButtonElement;
   private mpBadgeEl!: HTMLButtonElement;
@@ -88,12 +106,20 @@ export class GameUI {
   private chatInputWrapEl!: HTMLElement;
   private chatInputEl!: HTMLInputElement;
   private playersModal!: HTMLElement;
+  private playersWorldBannerEl!: HTMLElement;
   private playersLanListEl!: HTMLElement;
   private playerListEl!: HTMLElement;
+  private playersOtherWorldsWrap!: HTMLElement;
+  private playersOtherWorldsList!: HTMLElement;
   private resetSharedWorldBtn!: HTMLButtonElement;
   private resetSharedConfirmTimer: number | null = null;
   private resetSharedPendingConfirm = false;
   private primaryLanUrl = '';
+  private selectedWorldId = '';
+  private selectedWorldName = '主世界';
+  private pendingDeleteWorldId: string | null = null;
+  private pendingDeleteTimer: number | null = null;
+  private lastServerInfo: ServerInfo | null = null;
 
   public joystickZoneEl!: HTMLElement;
   public joystickKnobEl!: HTMLElement;
@@ -231,7 +257,7 @@ export class GameUI {
           </div>
           <div class="lan-panel">
             <div class="lan-panel-header">
-              <span class="lan-panel-title">🌐 局域网多人联机（同一个共享世界）</span>
+              <span class="lan-panel-title">🌐 局域网多人联机（支持多个共享世界）</span>
               <span class="lan-status-badge" id="lan-status-badge">⏳ 检测服务器中...</span>
             </div>
             <div class="lan-name-row">
@@ -242,6 +268,15 @@ export class GameUI {
               <span class="lan-url-label">同 Wi-Fi 设备打开：</span>
               <span class="lan-url-pill" id="lan-url-text"></span>
               <button class="btn btn-secondary btn-copy-url" id="btn-copy-lan-url" type="button">复制地址</button>
+            </div>
+            <div class="lan-worlds-wrap" id="lan-worlds-wrap" style="display:none;">
+              <div class="lan-worlds-label">🌍 选择要进入的共享世界：</div>
+              <div class="lan-world-list" id="lan-world-list"></div>
+              <div class="lan-create-world-row">
+                <input class="lan-name-input" id="lan-new-world-name" type="text" maxlength="16" placeholder="新世界名称（如：海滨城堡）" />
+                <input class="lan-name-input lan-seed-input" id="lan-new-world-seed" type="text" maxlength="16" placeholder="种子（留空随机）" />
+                <button class="btn btn-secondary btn-create-world" id="btn-create-lan-world" type="button">➕ 新建世界</button>
+              </div>
             </div>
             <div class="lan-actions">
               <button class="btn btn-green" id="btn-join-lan-survival" type="button">🌐 加入局域网世界 · 生存</button>
@@ -301,14 +336,19 @@ export class GameUI {
             <div class="modal-title">🌐 局域网联机房间</div>
             <button class="btn btn-secondary" data-close-modal>关闭 (U / ESC)</button>
           </div>
+          <div class="players-world-banner" id="players-world-banner"></div>
           <div class="players-room-info">
-            <div style="font-size:13px;color:#cbd5e1;margin-bottom:6px;">📱 让同一 Wi-Fi 下的 Mac / iPad / 手机浏览器打开以下地址即可加入同一个世界：</div>
+            <div style="font-size:13px;color:#cbd5e1;margin-bottom:6px;">📱 让同一 Wi-Fi 下的 Mac / iPad / 手机浏览器打开以下地址即可直接加入当前世界：</div>
             <div class="players-lan-list" id="players-lan-list"></div>
           </div>
-          <div style="font-size:13px;color:#94a3b8;margin:12px 0 8px;">当前在线玩家（点击可传送到队友身边）：</div>
+          <div style="font-size:13px;color:#94a3b8;margin:12px 0 8px;">当前世界在线玩家（点击可传送到队友身边）：</div>
           <div class="player-list" id="player-list"></div>
+          <div class="players-other-worlds" id="players-other-worlds-wrap" style="display:none;">
+            <div style="font-size:13px;color:#94a3b8;margin:14px 0 8px;">🌍 切换到其他共享世界：</div>
+            <div class="players-other-worlds-list" id="players-other-worlds-list"></div>
+          </div>
           <div class="players-footer">
-            <button class="btn btn-danger" id="btn-reset-shared-world" type="button">🔄 重置共享多人世界</button>
+            <button class="btn btn-danger" id="btn-reset-shared-world" type="button">🔄 重置当前共享世界</button>
           </div>
         </div>
       </div>
@@ -397,6 +437,11 @@ export class GameUI {
     this.lanUrlRow = this.root.querySelector('#lan-url-row')!;
     this.lanUrlText = this.root.querySelector('#lan-url-text')!;
     this.btnCopyLanUrl = this.root.querySelector('#btn-copy-lan-url') as HTMLButtonElement;
+    this.lanWorldsWrap = this.root.querySelector('#lan-worlds-wrap')!;
+    this.lanWorldListEl = this.root.querySelector('#lan-world-list')!;
+    this.lanNewWorldNameInput = this.root.querySelector('#lan-new-world-name') as HTMLInputElement;
+    this.lanNewWorldSeedInput = this.root.querySelector('#lan-new-world-seed') as HTMLInputElement;
+    this.btnCreateLanWorld = this.root.querySelector('#btn-create-lan-world') as HTMLButtonElement;
     this.joinLanSurvivalBtn = this.root.querySelector('#btn-join-lan-survival') as HTMLButtonElement;
     this.joinLanCreativeBtn = this.root.querySelector('#btn-join-lan-creative') as HTMLButtonElement;
     this.mpBadgeEl = this.root.querySelector('#mp-badge') as HTMLButtonElement;
@@ -405,8 +450,11 @@ export class GameUI {
     this.chatInputWrapEl = this.root.querySelector('#chat-input-wrap')!;
     this.chatInputEl = this.root.querySelector('#chat-input') as HTMLInputElement;
     this.playersModal = this.root.querySelector('#players-modal')!;
+    this.playersWorldBannerEl = this.root.querySelector('#players-world-banner')!;
     this.playersLanListEl = this.root.querySelector('#players-lan-list')!;
     this.playerListEl = this.root.querySelector('#player-list')!;
+    this.playersOtherWorldsWrap = this.root.querySelector('#players-other-worlds-wrap')!;
+    this.playersOtherWorldsList = this.root.querySelector('#players-other-worlds-list')!;
     this.resetSharedWorldBtn = this.root.querySelector('#btn-reset-shared-world') as HTMLButtonElement;
 
     this.joystickZoneEl = this.root.querySelector('#joystick-zone')!;
@@ -436,7 +484,32 @@ export class GameUI {
 
     this.btnCopyLanUrl.addEventListener('click', () => {
       if (this.primaryLanUrl) {
-        void this.copyText(this.primaryLanUrl);
+        const shareUrl = this.selectedWorldId
+          ? `${this.primaryLanUrl}/?world=${encodeURIComponent(this.selectedWorldId)}`
+          : this.primaryLanUrl;
+        void this.copyText(shareUrl);
+      }
+    });
+
+    const handleCreateWorld = async () => {
+      const name = this.lanNewWorldNameInput.value.trim();
+      const seed = this.lanNewWorldSeedInput.value.trim();
+      this.btnCreateLanWorld.disabled = true;
+      try {
+        await this.hooks.onCreateLanWorld(name, seed);
+        this.lanNewWorldNameInput.value = '';
+        this.lanNewWorldSeedInput.value = '';
+      } finally {
+        this.btnCreateLanWorld.disabled = false;
+      }
+    };
+    this.btnCreateLanWorld.addEventListener('click', () => {
+      void handleCreateWorld();
+    });
+    this.lanNewWorldNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void handleCreateWorld();
       }
     });
 
@@ -503,12 +576,12 @@ export class GameUI {
     this.joinLanSurvivalBtn.addEventListener('click', () => {
       this.startScreen.style.display = 'none';
       this.activeModal = 'none';
-      this.hooks.onStartMultiplayer('survival', this.getPlayerName());
+      this.hooks.onStartMultiplayer('survival', this.getPlayerName(), this.selectedWorldId || 'default');
     });
     this.joinLanCreativeBtn.addEventListener('click', () => {
       this.startScreen.style.display = 'none';
       this.activeModal = 'none';
-      this.hooks.onStartMultiplayer('creative', this.getPlayerName());
+      this.hooks.onStartMultiplayer('creative', this.getPlayerName(), this.selectedWorldId || 'default');
     });
 
     this.root.querySelector('#btn-start-survival')!.addEventListener('click', () => {
@@ -816,30 +889,116 @@ export class GameUI {
     }
   }
 
+  public selectStartWorld(worldId: string) {
+    this.selectedWorldId = worldId;
+    if (this.lastServerInfo) {
+      this.updateStartServerInfo(this.lastServerInfo);
+    }
+  }
+
   public updateStartServerInfo(info: ServerInfo | null) {
+    this.lastServerInfo = info;
     if (!info) {
       this.lanStatusBadge.textContent = '⚪ 未检测到联机服务（可使用单人模式）';
       this.lanStatusBadge.classList.remove('online');
       this.lanUrlRow.style.display = 'none';
+      this.lanWorldsWrap.style.display = 'none';
       this.joinLanSurvivalBtn.disabled = true;
       this.joinLanCreativeBtn.disabled = true;
       return;
     }
 
-    this.lanStatusBadge.textContent = `🟢 联机服务器在线 · 当前 ${info.playerCount} 人`;
+    const worlds = info.worlds || [];
+    this.lanStatusBadge.textContent = `🟢 联机服务器在线 · ${worlds.length} 个世界 · ${info.playerCount} 人`;
     this.lanStatusBadge.classList.add('online');
-    this.joinLanSurvivalBtn.disabled = false;
-    this.joinLanCreativeBtn.disabled = false;
+    this.joinLanSurvivalBtn.disabled = worlds.length === 0;
+    this.joinLanCreativeBtn.disabled = worlds.length === 0;
+
+    if (!worlds.some((w) => w.id === this.selectedWorldId)) {
+      this.selectedWorldId = info.defaultWorldId || worlds[0]?.id || 'default';
+    }
+    const currentSelected = worlds.find((w) => w.id === this.selectedWorldId) || worlds[0];
+    this.selectedWorldName = currentSelected?.name || '主世界';
+
+    this.joinLanSurvivalBtn.textContent = `🌐 加入「${this.selectedWorldName}」· 生存`;
+    this.joinLanCreativeBtn.textContent = `✨ 加入「${this.selectedWorldName}」· 创造`;
 
     const preferredUrl = info.lanUrls[0] || window.location.origin;
     this.primaryLanUrl = preferredUrl;
-    this.lanUrlText.textContent = preferredUrl;
+    this.lanUrlText.textContent =
+      this.selectedWorldId && this.selectedWorldId !== info.defaultWorldId
+        ? `${preferredUrl}/?world=${this.selectedWorldId}`
+        : preferredUrl;
     this.lanUrlRow.style.display = 'flex';
+    this.lanWorldsWrap.style.display = 'flex';
+
+    this.renderStartWorldList(worlds);
   }
 
-  public updateMultiplayerBadge(connected: boolean, playerCount: number) {
+  private renderStartWorldList(worlds: WorldSummary[]) {
+    this.lanWorldListEl.innerHTML = '';
+    for (const w of worlds) {
+      const item = document.createElement('div');
+      item.className = 'lan-world-item' + (w.id === this.selectedWorldId ? ' active' : '');
+      item.addEventListener('click', () => {
+        this.selectedWorldId = w.id;
+        if (this.lastServerInfo) {
+          this.updateStartServerInfo(this.lastServerInfo);
+        }
+      });
+
+      const main = document.createElement('div');
+      main.className = 'lan-world-main';
+
+      const nameRow = document.createElement('div');
+      nameRow.className = 'lan-world-name';
+      nameRow.textContent = `${w.id === this.selectedWorldId ? '✅ ' : '🌍 '}${w.name}`;
+
+      const meta = document.createElement('div');
+      meta.className = 'lan-world-meta';
+      meta.textContent = `🌱 种子 ${w.seed} · 🧱 ${w.modifiedBlockCount} 处建造 · 👥 ${w.playerCount} 人在线`;
+
+      main.append(nameRow, meta);
+      item.appendChild(main);
+
+      if (worlds.length > 1 && w.playerCount === 0) {
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'btn btn-secondary lan-world-del-btn';
+        const isConfirming = this.pendingDeleteWorldId === w.id;
+        delBtn.textContent = isConfirming ? '确认删除' : '🗑️';
+        if (isConfirming) delBtn.classList.add('confirming');
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (this.pendingDeleteWorldId !== w.id) {
+            this.pendingDeleteWorldId = w.id;
+            if (this.pendingDeleteTimer !== null) clearTimeout(this.pendingDeleteTimer);
+            this.pendingDeleteTimer = window.setTimeout(() => {
+              this.pendingDeleteWorldId = null;
+              this.pendingDeleteTimer = null;
+              if (this.lastServerInfo) this.renderStartWorldList(this.lastServerInfo.worlds);
+            }, 3500);
+            this.renderStartWorldList(worlds);
+            return;
+          }
+          this.pendingDeleteWorldId = null;
+          if (this.pendingDeleteTimer !== null) {
+            clearTimeout(this.pendingDeleteTimer);
+            this.pendingDeleteTimer = null;
+          }
+          void this.hooks.onDeleteLanWorld(w.id);
+        });
+        item.appendChild(delBtn);
+      }
+
+      this.lanWorldListEl.appendChild(item);
+    }
+  }
+
+  public updateMultiplayerBadge(connected: boolean, playerCount: number, worldName?: string) {
     if (connected) {
-      this.mpBadgeEl.textContent = `🌐 联机在线 ${playerCount} 人`;
+      const label = worldName ? `${worldName} · ` : '联机在线 ';
+      this.mpBadgeEl.textContent = `🌐 ${label}${playerCount} 人`;
       this.mpBadgeEl.classList.remove('disconnected');
     } else {
       this.mpBadgeEl.textContent = '🔴 正在重连服务器...';
@@ -887,12 +1046,17 @@ export class GameUI {
 
   public renderPlayersModal(
     lanUrls: string[],
+    currentWorld: { id: string; name: string; seed: number },
+    allWorlds: WorldSummary[],
     localPlayer: { name: string; color: string; mode: GameMode; x: number; y: number; z: number },
     remotePlayers: RemotePlayerData[]
   ) {
+    this.playersWorldBannerEl.textContent = `🌍 当前共享世界：${currentWorld.name}（种子 ${currentWorld.seed}）`;
     this.playersLanListEl.innerHTML = '';
-    const urls = lanUrls.length > 0 ? lanUrls : [window.location.origin];
-    for (const url of urls) {
+    const baseUrls = lanUrls.length > 0 ? lanUrls : [window.location.origin];
+    const querySuffix = currentWorld.id && currentWorld.id !== 'default' ? `/?world=${encodeURIComponent(currentWorld.id)}` : '';
+    for (const base of baseUrls) {
+      const url = `${base}${querySuffix}`;
       const chip = document.createElement('div');
       chip.className = 'players-lan-item';
       const span = document.createElement('span');
@@ -954,6 +1118,37 @@ export class GameUI {
     this.playerListEl.appendChild(makeCard(localPlayer, true));
     for (const rp of remotePlayers) {
       this.playerListEl.appendChild(makeCard(rp, false, rp.id));
+    }
+
+    const otherWorlds = allWorlds.filter((w) => w.id !== currentWorld.id);
+    if (otherWorlds.length > 0) {
+      this.playersOtherWorldsWrap.style.display = 'block';
+      this.playersOtherWorldsList.innerHTML = '';
+      for (const w of otherWorlds) {
+        const row = document.createElement('div');
+        row.className = 'players-other-world-item';
+        const info = document.createElement('div');
+        info.className = 'lan-world-main';
+        const title = document.createElement('div');
+        title.className = 'lan-world-name';
+        title.textContent = `🌍 ${w.name}`;
+        const meta = document.createElement('div');
+        meta.className = 'lan-world-meta';
+        meta.textContent = `🌱 种子 ${w.seed} · 🧱 ${w.modifiedBlockCount} 处建造 · 👥 ${w.playerCount} 人在线`;
+        info.append(title, meta);
+
+        const switchBtn = document.createElement('button');
+        switchBtn.type = 'button';
+        switchBtn.className = 'btn btn-secondary';
+        switchBtn.textContent = '切换进入';
+        switchBtn.addEventListener('click', () => {
+          this.hooks.onSwitchLanWorld(w.id);
+        });
+        row.append(info, switchBtn);
+        this.playersOtherWorldsList.appendChild(row);
+      }
+    } else {
+      this.playersOtherWorldsWrap.style.display = 'none';
     }
   }
 

@@ -158,12 +158,22 @@ export interface ChatMessage {
   ts: number;
 }
 
+export interface WorldSummary {
+  id: string;
+  name: string;
+  seed: number;
+  playerCount: number;
+  players: { id: string; name: string; color: string; mode: GameMode }[];
+  modifiedBlockCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface ServerInfo {
   online: boolean;
   port: number;
   lanUrls: string[];
   playerCount: number;
-  players: { id: string; name: string; color: string; mode: GameMode }[];
-  seed: number;
-  modifiedBlockCount: number;
+  defaultWorldId: string;
+  worlds: WorldSummary[];
 }

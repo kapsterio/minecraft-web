@@ -6,11 +6,14 @@ import {
   RemotePlayerData,
   ServerInfo,
   SharedPetData,
+  WorldSummary,
 } from './types';
 
 export interface WelcomePayload {
   playerId: string;
   player: RemotePlayerData;
+  worldId: string;
+  worldName: string;
   seed: number;
   timeOfDay: number;
   diffs: Record<string, number>;
@@ -60,11 +63,39 @@ export async function fetchServerInfo(): Promise<ServerInfo | null> {
   }
 }
 
+export async function createLanWorld(
+  name: string,
+  seed?: string
+): Promise<{ world: WorldSummary; serverInfo: ServerInfo }> {
+  const res = await fetch('/api/worlds', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, seed }),
+  });
+  const data = (await res.json()) as { world?: WorldSummary; serverInfo?: ServerInfo; error?: string };
+  if (!res.ok || !data.world || !data.serverInfo) {
+    throw new Error(data.error || '创建世界失败');
+  }
+  return { world: data.world, serverInfo: data.serverInfo };
+}
+
+export async function deleteLanWorld(worldId: string): Promise<{ ok: boolean; serverInfo: ServerInfo }> {
+  const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}`, {
+    method: 'DELETE',
+  });
+  const data = (await res.json()) as { ok?: boolean; serverInfo?: ServerInfo; error?: string };
+  if (!res.ok || !data.serverInfo) {
+    throw new Error(data.error || '删除世界失败');
+  }
+  return { ok: Boolean(data.ok), serverInfo: data.serverInfo };
+}
+
 export class MultiplayerClient {
   private ws: WebSocket | null = null;
   private callbacks: MultiplayerCallbacks = {};
   private playerName = '冒险家';
   private playerMode: GameMode = 'survival';
+  private worldId = 'default';
   private manualDisconnect = false;
   private reconnectTimer: number | null = null;
   private reconnectAttempt = 0;
@@ -87,11 +118,12 @@ export class MultiplayerClient {
     isFlying: boolean;
   } | null = null;
 
-  public connect(name: string, mode: GameMode, callbacks: MultiplayerCallbacks) {
+  public connect(name: string, mode: GameMode, worldId: string, callbacks: MultiplayerCallbacks) {
     this.disconnect();
     this.manualDisconnect = false;
     this.playerName = name.trim().slice(0, 12) || '冒险家';
     this.playerMode = mode;
+    this.worldId = worldId || 'default';
     this.callbacks = callbacks;
     this.reconnectAttempt = 0;
     this.openSocket();
@@ -116,6 +148,7 @@ export class MultiplayerClient {
           type: 'join',
           name: this.playerName,
           mode: this.playerMode,
+          worldId: this.worldId,
         });
       });
 

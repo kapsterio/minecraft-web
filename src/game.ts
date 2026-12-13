@@ -3,7 +3,7 @@ import { sound } from './audio';
 import { BLOCKS, ITEMS } from './blocks';
 import { HOTBAR_SIZE, Inventory, RECIPES } from './crafting';
 import { EntityManager } from './entities';
-import { fetchServerInfo, MultiplayerClient } from './multiplayer';
+import { createLanWorld, deleteLanWorld, fetchServerInfo, MultiplayerClient } from './multiplayer';
 import { RemotePlayerManager } from './remotePlayers';
 import { createTextureAtlas, TextureAtlas } from './textures';
 import { TutorialManager } from './tutorial';
@@ -42,6 +42,8 @@ export class MinecraftGame {
   // Multiplayer state
   private isMultiplayer = false;
   private playerName = '冒险家';
+  private currentWorldId = 'default';
+  private currentWorldName = '主世界';
   private serverInfo: ServerInfo | null = null;
   private serverPollTimer: number | null = null;
   private petSyncTimer = 0;
@@ -181,7 +183,10 @@ export class MinecraftGame {
 
     this.ui = new GameUI(uiRoot, this.atlas, this.inventory, this.tutorial, {
       onStartGame: (mode, resetWorld) => this.startGame(mode, resetWorld),
-      onStartMultiplayer: (mode, playerName) => this.startMultiplayerGame(mode, playerName),
+      onStartMultiplayer: (mode, playerName, worldId) => this.startMultiplayerGame(mode, playerName, worldId),
+      onCreateLanWorld: (name, seed) => this.handleCreateLanWorld(name, seed),
+      onDeleteLanWorld: (worldId) => this.handleDeleteLanWorld(worldId),
+      onSwitchLanWorld: (worldId) => this.switchMultiplayerWorld(worldId),
       onResume: () => {
         if (!this.userExitedFullscreen && !this.isFullscreen()) {
           void this.enterFullscreen(true);
@@ -272,6 +277,10 @@ export class MinecraftGame {
     });
 
     this.ui.setInitialPlayerName(this.playerName);
+    const urlWorldId = new URLSearchParams(window.location.search).get('world')?.trim();
+    if (urlWorldId) {
+      this.ui.selectStartWorld(urlWorldId);
+    }
     this.startServerInfoPolling();
 
     this.tutorial.onStepCompleted = (step) => {
@@ -316,6 +325,38 @@ export class MinecraftGame {
     }
   }
 
+  private async handleCreateLanWorld(name: string, seed: string) {
+    try {
+      const { world, serverInfo } = await createLanWorld(name, seed);
+      this.serverInfo = serverInfo;
+      this.ui.selectStartWorld(world.id);
+      this.ui.updateStartServerInfo(serverInfo);
+      this.ui.showToast(`🌍 已创建新共享世界「${world.name}」（种子 ${world.seed}）`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '创建世界失败';
+      this.ui.showToast(`⚠️ ${msg}`);
+    }
+  }
+
+  private async handleDeleteLanWorld(worldId: string) {
+    try {
+      const { serverInfo } = await deleteLanWorld(worldId);
+      this.serverInfo = serverInfo;
+      this.ui.updateStartServerInfo(serverInfo);
+      this.ui.showToast('🗑️ 已删除共享世界');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '删除世界失败';
+      this.ui.showToast(`⚠️ ${msg}`);
+    }
+  }
+
+  private switchMultiplayerWorld(worldId: string) {
+    if (!this.isMultiplayer || worldId === this.currentWorldId) return;
+    this.saveGame();
+    this.ui.closeAllModals();
+    this.startMultiplayerGame(this.mode, this.playerName, worldId);
+  }
+
   private startGame(mode: GameMode, resetWorld: boolean) {
     this.stopServerInfoPolling();
     this.isMultiplayer = false;
@@ -323,6 +364,9 @@ export class MinecraftGame {
     this.mp.disconnect();
     this.remotePlayers.clear();
     this.entities.clearRemotePets();
+    if (this.world.seed !== 202612) {
+      this.world.setSeed(202612);
+    }
 
     this.mode = mode;
     this.clearInputState();
@@ -607,21 +651,28 @@ export class MinecraftGame {
     this.touchActionCooldown = 0;
   }
 
-  private startMultiplayerGame(mode: GameMode, playerName: string) {
+  private startMultiplayerGame(mode: GameMode, playerName: string, worldId = 'default') {
     this.stopServerInfoPolling();
     this.isMultiplayer = true;
     this.mode = mode;
     this.playerName = playerName.trim().slice(0, 12) || '冒险家';
+    this.currentWorldId = worldId || 'default';
+    const knownWorld = this.serverInfo?.worlds.find((w) => w.id === this.currentWorldId);
+    this.currentWorldName = knownWorld?.name || '主世界';
+    const initialSeed = knownWorld?.seed ?? 202612;
+
     localStorage.setItem(PLAYER_NAME_KEY, this.playerName);
     this.ui.setMultiplayerUI(true);
     this.clearInputState();
+    this.remotePlayers.clear();
+    this.entities.clearRemotePets();
 
     if (this.mode === 'survival') {
       this.isFlying = false;
       this.ui.setFlyingTouchVisible(false);
     }
 
-    this.world.resetWorld();
+    this.world.setSeed(initialSeed);
     this.world.updateChunksAround(0, 0, 4);
     this.world.rebuildAllDirtyImmediate();
     const sy = this.world.getSurfaceY(0.5, 0.5);
@@ -629,24 +680,35 @@ export class MinecraftGame {
     this.playerVel.set(0, 0, 0);
 
     this.entities.resetAndRespawn(0.5, 0.5);
-    this.loadMultiplayerPlayerProfile();
+    this.loadMultiplayerPlayerProfile(this.currentWorldId);
 
-    this.ui.updateMultiplayerBadge(false, 1);
+    this.ui.updateMultiplayerBadge(false, 1, this.currentWorldName);
     this.started = true;
     this.userExitedFullscreen = false;
     this.ui.renderHotbar();
     this.ui.renderTutorial();
 
-    this.mp.connect(this.playerName, this.mode, {
+    this.mp.connect(this.playerName, this.mode, this.currentWorldId, {
       onConnected: () => {
-        this.ui.updateMultiplayerBadge(true, 1 + this.remotePlayers.getPlayers().length);
+        this.ui.updateMultiplayerBadge(true, 1 + this.remotePlayers.getPlayers().length, this.currentWorldName);
       },
       onDisconnected: () => {
-        this.ui.updateMultiplayerBadge(false, 1 + this.remotePlayers.getPlayers().length);
+        this.ui.updateMultiplayerBadge(false, 1 + this.remotePlayers.getPlayers().length, this.currentWorldName);
         this.ui.showToast('🔴 与局域网服务器断开，正在自动重连...');
       },
       onWelcome: (payload) => {
         this.serverInfo = payload.serverInfo;
+        this.currentWorldId = payload.worldId || this.currentWorldId;
+        this.currentWorldName = payload.worldName || this.currentWorldName;
+        if (this.world.seed !== payload.seed) {
+          this.world.setSeed(payload.seed);
+          this.world.updateChunksAround(0, 0, 4);
+          this.world.rebuildAllDirtyImmediate();
+          const newSy = this.world.getSurfaceY(0.5, 0.5);
+          this.playerPos.set(0.5, newSy + 0.2, 0.5);
+          this.entities.resetAndRespawn(0.5, 0.5);
+          this.loadMultiplayerPlayerProfile(this.currentWorldId);
+        }
         this.world.loadDiffs(payload.diffs);
         this.timeOfDay = payload.timeOfDay;
         this.world.updateChunksAround(this.playerPos.x, this.playerPos.z, 4);
@@ -665,12 +727,12 @@ export class MinecraftGame {
         }
 
         const total = 1 + payload.players.length;
-        this.ui.updateMultiplayerBadge(true, total);
+        this.ui.updateMultiplayerBadge(true, total, this.currentWorldName);
         this.ui.addChatMessage({
           system: true,
-          text: `🌐 已加入局域网共享世界（当前 ${total} 人在线），按 T 聊天、按 U 查看队友`,
+          text: `🌐 已加入共享世界「${this.currentWorldName}」（当前 ${total} 人在线），按 T 聊天、按 U 查看队友或切换世界`,
         });
-        this.ui.showToast(`🌐 已加入局域网世界！当前 ${total} 人在线`);
+        this.ui.showToast(`🌐 已加入「${this.currentWorldName}」！当前 ${total} 人在线`);
 
         if (this.ui.activeModal === 'players') {
           this.refreshPlayersModal();
@@ -679,7 +741,7 @@ export class MinecraftGame {
       onPlayerJoin: (player) => {
         this.remotePlayers.addOrUpdatePlayer(player);
         const total = 1 + this.remotePlayers.getPlayers().length;
-        this.ui.updateMultiplayerBadge(true, total);
+        this.ui.updateMultiplayerBadge(true, total, this.currentWorldName);
         this.ui.addChatMessage({ system: true, text: `👋 ${player.name} 加入了世界` });
         this.ui.showToast(`👋 ${player.name} 加入了世界`);
         if (this.ui.activeModal === 'players') {
@@ -690,7 +752,7 @@ export class MinecraftGame {
         this.remotePlayers.removePlayer(playerId);
         this.entities.removeRemotePetsByOwner(playerId);
         const total = 1 + this.remotePlayers.getPlayers().length;
-        this.ui.updateMultiplayerBadge(true, total);
+        this.ui.updateMultiplayerBadge(true, total, this.currentWorldName);
         this.ui.addChatMessage({ system: true, text: `👋 ${name} 离开了世界` });
         if (this.ui.activeModal === 'players') {
           this.refreshPlayersModal();
@@ -785,8 +847,15 @@ export class MinecraftGame {
 
   private refreshPlayersModal() {
     const urls = this.serverInfo?.lanUrls ?? [];
+    const allWorlds = this.serverInfo?.worlds ?? [];
     this.ui.renderPlayersModal(
       urls,
+      {
+        id: this.currentWorldId,
+        name: this.currentWorldName,
+        seed: this.world.seed,
+      },
+      allWorlds,
       {
         name: this.playerName,
         color: this.mp.playerColor,
@@ -805,6 +874,14 @@ export class MinecraftGame {
     if (!this.isTouchDevice) document.exitPointerLock?.();
     this.ui.openModal('players');
     this.refreshPlayersModal();
+    void fetchServerInfo().then((info) => {
+      if (info) {
+        this.serverInfo = info;
+        if (this.ui.activeModal === 'players') {
+          this.refreshPlayersModal();
+        }
+      }
+    });
   }
 
   private teleportToPlayer(playerId: string) {
@@ -1930,13 +2007,14 @@ export class MinecraftGame {
     try {
       if (this.isMultiplayer) {
         const mpData = {
+          pos: [this.playerPos.x, this.playerPos.y, this.playerPos.z],
           hp: this.hp,
           hunger: this.hunger,
           inventory: this.inventory.serialize(),
           tutorial: this.tutorial.serialize(),
           pets: this.entities.serializePets(),
         };
-        localStorage.setItem(MP_PLAYER_SAVE_KEY, JSON.stringify(mpData));
+        localStorage.setItem(`${MP_PLAYER_SAVE_KEY}_${this.currentWorldId}`, JSON.stringify(mpData));
         return;
       }
       const data = {
@@ -1955,9 +2033,10 @@ export class MinecraftGame {
     }
   }
 
-  private loadMultiplayerPlayerProfile() {
+  private loadMultiplayerPlayerProfile(worldId: string) {
     try {
-      const raw = localStorage.getItem(MP_PLAYER_SAVE_KEY);
+      const worldKey = `${MP_PLAYER_SAVE_KEY}_${worldId}`;
+      const raw = localStorage.getItem(worldKey) ?? (worldId === 'default' ? localStorage.getItem(MP_PLAYER_SAVE_KEY) : null);
       if (!raw) {
         this.inventory.giveStarterKit();
         this.tutorial.load([]);
@@ -1967,6 +2046,9 @@ export class MinecraftGame {
         return;
       }
       const data = JSON.parse(raw);
+      if (Array.isArray(data.pos) && data.pos.length === 3) {
+        this.playerPos.set(data.pos[0], data.pos[1], data.pos[2]);
+      }
       this.hp = typeof data.hp === 'number' ? data.hp : 10;
       this.hunger = typeof data.hunger === 'number' ? data.hunger : 10;
       this.oxygen = 10;

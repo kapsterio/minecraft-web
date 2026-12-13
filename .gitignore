@@ -4,3 +4,4 @@ dist/
 *.log
 .lan-world-save.json
 .lan-world-save.json.tmp
+.lan-worlds/

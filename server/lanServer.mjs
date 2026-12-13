@@ -86,7 +86,7 @@ server.listen(port, '0.0.0.0', () => {
   } else {
     console.log('   局域网访问: 请查看本机 Wi-Fi IP 并访问对应端口');
   }
-  console.log('   共享世界存档: .lan-world-save.json');
+  console.log('   共享世界存档目录: .lan-worlds/ (支持多世界)');
   console.log('');
 });
 
