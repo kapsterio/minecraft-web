@@ -56,6 +56,9 @@ export class MinecraftGame {
   private sunMesh: THREE.Mesh;
   private moonMesh: THREE.Mesh;
   private highlightBox: THREE.LineSegments;
+  private readonly daySkyColor = new THREE.Color('#7ec8f8');
+  private readonly nightSkyColor = new THREE.Color('#0f172a');
+  private readonly currentSkyColor = new THREE.Color('#87ceeb');
 
   // Player state
   private playerPos = new THREE.Vector3(0.5, 28, 0.5);
@@ -109,6 +112,8 @@ export class MinecraftGame {
   // World clock (starts in bright morning)
   private timeOfDay = 0.25; // 0..1 (0.25 = morning, 0.5 = noon, 0.75 = sunset, 0.9 = night)
   private lastFrameTime = performance.now();
+  private lastRenderTime = 0;
+  private needsRenderOnce = true;
   private saveTimer = 0;
   private uiTickTimer = 0;
   private started = false;
@@ -123,14 +128,14 @@ export class MinecraftGame {
       document.body.classList.add('is-touch');
     }
 
-    // Renderer
-    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // Renderer (capped pixelRatio & default powerPreference to reduce Mac/iPad GPU heat & usage)
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'default' });
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.container.appendChild(this.renderer.domElement);
 
     // Scene & Camera
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#87ceeb');
+    this.scene.background = this.currentSkyColor;
     this.scene.fog = new THREE.Fog('#87ceeb', 34, 72);
 
     this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.1, 140);
@@ -495,6 +500,13 @@ export class MinecraftGame {
     return { width, height, expandStandalone };
   }
 
+  private getTargetPixelRatio(): number {
+    const dpr = window.devicePixelRatio || 1;
+    // Pixel-art voxels stay crisp at 1.25x on iPad/mobile and 1.5x on Retina desktop,
+    // cutting GPU fill-rate by ~44%-60% compared to full 2x.
+    return Math.min(dpr, this.isTouchDevice ? 1.25 : 1.5);
+  }
+
   private handleResize() {
     const { width, height, expandStandalone } = this.getViewportSize();
     if (width <= 0 || height <= 0) return;
@@ -507,8 +519,9 @@ export class MinecraftGame {
     }
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.getTargetPixelRatio());
     this.renderer.setSize(width, height, false);
+    this.needsRenderOnce = true;
     this.updateViewportDebug(width, height);
   }
 
@@ -2045,11 +2058,8 @@ export class MinecraftGame {
     this.sunLight.position.set(sunX * 40, Math.max(8, sunY * 50), 20);
     const dayFactor = THREE.MathUtils.clamp((sunY + 0.2) / 0.6, 0, 1);
 
-    const daySky = new THREE.Color('#7ec8f8');
-    const nightSky = new THREE.Color('#0f172a');
-    const skyColor = nightSky.clone().lerp(daySky, dayFactor);
-    this.scene.background = skyColor;
-    (this.scene.fog as THREE.Fog).color.copy(skyColor);
+    this.currentSkyColor.copy(this.nightSkyColor).lerp(this.daySkyColor, dayFactor);
+    (this.scene.fog as THREE.Fog).color.copy(this.currentSkyColor);
 
     this.sunLight.intensity = 0.15 + dayFactor * 0.85;
     this.hemiLight.intensity = 0.28 + dayFactor * 0.62;
@@ -2149,6 +2159,45 @@ export class MinecraftGame {
   private loop = () => {
     requestAnimationFrame(this.loop);
     const now = performance.now();
+
+    // Pause all 3D simulation & rendering when tab/app is backgrounded
+    if (document.hidden) {
+      this.lastFrameTime = now;
+      return;
+    }
+
+    const modalOpen = this.started && this.ui.activeModal !== 'none';
+
+    // Single-player modal open (pause / inventory / pets / guide / rest lock):
+    // freeze 3D rendering to drop GPU/CPU near 0% while keeping anti-addiction timer accurate.
+    if (modalOpen && !this.isMultiplayer) {
+      if (this.needsRenderOnce) {
+        this.needsRenderOnce = false;
+        this.renderer.render(this.scene, this.camera);
+      }
+      const idleElapsed = now - this.lastRenderTime;
+      if (idleElapsed < 250) {
+        return;
+      }
+      const idleDt = Math.min(0.5, idleElapsed / 1000);
+      this.lastRenderTime = now;
+      this.lastFrameTime = now;
+      this.antiAddiction.tick(idleDt, false);
+      this.ui.updateAntiAddictionUI();
+      return;
+    }
+
+    // Frame pacing:
+    // - Playing: 12ms floor caps 120Hz ProMotion (MacBook Pro / iPad Pro) cleanly at 60fps without skipping 60Hz frames
+    // - Start screen background: ~30fps
+    // - Multiplayer modal open: ~15fps
+    const minFrameMs = !this.started ? 32 : modalOpen ? 64 : 12;
+    if (!this.needsRenderOnce && now - this.lastRenderTime < minFrameMs) {
+      return;
+    }
+    this.needsRenderOnce = false;
+    this.lastRenderTime = now;
+
     const dt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
     this.lastFrameTime = now;
 

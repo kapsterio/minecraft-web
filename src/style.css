@@ -105,9 +105,8 @@ body {
   top: calc(50% + 26px);
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(15, 23, 42, 0.78);
+  background: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  backdrop-filter: blur(8px);
   padding: 6px 14px;
   border-radius: 999px;
   font-size: 13px;
@@ -143,8 +142,7 @@ body {
   top: max(16px, env(safe-area-inset-top));
   left: max(16px, env(safe-area-inset-left));
   width: 300px;
-  background: rgba(15, 23, 42, 0.78);
-  backdrop-filter: blur(10px);
+  background: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 14px;
   padding: 12px 14px;
@@ -226,8 +224,7 @@ body.no-fullscreen .desktop-fs-only {
   display: none !important;
 }
 .status-pill {
-  background: rgba(15, 23, 42, 0.76);
-  backdrop-filter: blur(10px);
+  background: rgba(15, 23, 42, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 12px;
   padding: 8px 12px;
@@ -543,8 +540,7 @@ body.is-touch .chat-box {
   overflow-y: auto;
 }
 .chat-msg {
-  background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(6px);
+  background: rgba(15, 23, 42, 0.8);
   border-radius: 8px;
   padding: 4px 9px;
   font-size: 12px;
@@ -729,7 +725,6 @@ body.is-touch .chat-box {
   border: 2px solid rgba(255, 255, 255, 0.2);
   padding: 5px;
   border-radius: 12px;
-  backdrop-filter: blur(8px);
   pointer-events: auto;
 }
 .slot {
@@ -782,8 +777,7 @@ body.is-touch .chat-box {
 .modal-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(2, 6, 23, 0.7);
-  backdrop-filter: blur(8px);
+  background: rgba(2, 6, 23, 0.82);
   display: none;
   align-items: center;
   justify-content: center;
@@ -854,8 +848,7 @@ body.is-touch .chat-box {
 .start-screen {
   position: absolute;
   inset: 0;
-  background: radial-gradient(circle at 50% 30%, rgba(30, 58, 138, 0.82), rgba(15, 23, 42, 0.95));
-  backdrop-filter: blur(8px);
+  background: radial-gradient(circle at 50% 30%, rgba(30, 58, 138, 0.88), rgba(15, 23, 42, 0.96));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1137,9 +1130,8 @@ body.is-touch .shortcut-bar {
   width: var(--joy-size);
   height: var(--joy-size);
   border-radius: 50%;
-  background: rgba(15, 23, 42, 0.42);
+  background: rgba(15, 23, 42, 0.54);
   border: 2px solid rgba(255, 255, 255, 0.28);
-  backdrop-filter: blur(6px);
   pointer-events: auto;
   touch-action: none;
   display: flex;
@@ -1242,8 +1234,7 @@ body.is-touch .shortcut-bar {
   height: var(--btn-size);
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.35);
-  background: rgba(15, 23, 42, 0.56);
-  backdrop-filter: blur(6px);
+  background: rgba(15, 23, 42, 0.68);
   color: #ffffff;
   font-size: 10px;
   font-weight: 700;
@@ -1309,9 +1300,8 @@ body.is-touch .touch-quick-bar {
   display: flex;
 }
 .touch-pill-btn {
-  background: rgba(15, 23, 42, 0.72);
+  background: rgba(15, 23, 42, 0.84);
   border: 1px solid rgba(255, 255, 255, 0.25);
-  backdrop-filter: blur(6px);
   color: #f8fafc;
   border-radius: 10px;
   padding: 6px 10px;
@@ -1456,8 +1446,7 @@ body.is-touch .touch-quick-bar {
    Anti-Addiction / Healthy Playtime System
    ========================================== */
 .aa-badge {
-  background: rgba(15, 23, 42, 0.78);
-  backdrop-filter: blur(10px);
+  background: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(52, 211, 153, 0.45);
   border-radius: 12px;
   padding: 6px 12px;
@@ -1651,8 +1640,7 @@ body.is-touch .touch-quick-bar {
 /* Full-screen Lock / Eye-Care Rest Modal */
 .aa-lock-backdrop {
   z-index: 950 !important;
-  background: rgba(2, 6, 23, 0.88) !important;
-  backdrop-filter: blur(14px);
+  background: rgba(2, 6, 23, 0.94) !important;
 }
 .aa-lock-box {
   max-width: 480px;

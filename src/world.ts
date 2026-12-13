@@ -121,6 +121,11 @@ export class VoxelWorld {
   public seed: number;
   public readonly group = new THREE.Group();
   private chunks = new Map<string, ChunkData>();
+  private dirtyChunks = new Set<string>();
+  private activeKeys = new Set<string>();
+  private lastCenterCx: number | null = null;
+  private lastCenterCz: number | null = null;
+  private lastRenderDistance = -1;
   private modifiedBlocks = new Map<string, BlockType>();
   private heightNoise: Noise2D;
   private biomeNoise: Noise2D;
@@ -204,6 +209,7 @@ export class VoxelWorld {
     chunk = { cx, cz, blocks, solidMesh: null, waterMesh: null, dirty: true };
     this.generateChunk(chunk);
     this.chunks.set(key, chunk);
+    this.dirtyChunks.add(key);
 
     // Apply any saved player modifications in this chunk
     const startX = cx * CHUNK_SIZE;
@@ -355,6 +361,7 @@ export class VoxelWorld {
     const lz = ((z % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
     chunk.blocks[this.getIndex(lx, y, lz)] = block;
     chunk.dirty = true;
+    this.dirtyChunks.add(chunkKey(cx, cz));
 
     if (recordDiff) {
       this.modifiedBlocks.set(posKey(x, y, z), block);
@@ -388,6 +395,7 @@ export class VoxelWorld {
       const lz = ((z % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
       chunk.blocks[this.getIndex(lx, y, lz)] = block;
       chunk.dirty = true;
+      this.dirtyChunks.add(chunkKey(cx, cz));
       if (lx === 0) this.markDirty(cx - 1, cz);
       if (lx === CHUNK_SIZE - 1) this.markDirty(cx + 1, cz);
       if (lz === 0) this.markDirty(cx, cz - 1);
@@ -397,8 +405,12 @@ export class VoxelWorld {
   }
 
   private markDirty(cx: number, cz: number) {
-    const c = this.chunks.get(chunkKey(cx, cz));
-    if (c) c.dirty = true;
+    const key = chunkKey(cx, cz);
+    const c = this.chunks.get(key);
+    if (c) {
+      c.dirty = true;
+      this.dirtyChunks.add(key);
+    }
   }
 
   public isSolid(wx: number, wy: number, wz: number): boolean {
@@ -426,45 +438,89 @@ export class VoxelWorld {
   public updateChunksAround(px: number, pz: number, renderDistance = 4) {
     const pcx = Math.floor(px / CHUNK_SIZE);
     const pcz = Math.floor(pz / CHUNK_SIZE);
+    const centerChanged =
+      pcx !== this.lastCenterCx ||
+      pcz !== this.lastCenterCz ||
+      renderDistance !== this.lastRenderDistance;
 
-    // Ensure chunks in radius
-    const activeKeys = new Set<string>();
-    for (let dx = -renderDistance; dx <= renderDistance; dx++) {
-      for (let dz = -renderDistance; dz <= renderDistance; dz++) {
-        if (dx * dx + dz * dz > renderDistance * renderDistance + 2) continue;
-        const cx = pcx + dx;
-        const cz = pcz + dz;
-        activeKeys.add(chunkKey(cx, cz));
-        this.ensureChunk(cx, cz);
+    // Fast path: player stayed in the same chunk and nothing needs rebuilding
+    if (!centerChanged && this.dirtyChunks.size === 0) {
+      return;
+    }
+
+    if (centerChanged) {
+      this.lastCenterCx = pcx;
+      this.lastCenterCz = pcz;
+      this.lastRenderDistance = renderDistance;
+      this.activeKeys.clear();
+
+      const maxDistSq = renderDistance * renderDistance + 2;
+      for (let dx = -renderDistance; dx <= renderDistance; dx++) {
+        for (let dz = -renderDistance; dz <= renderDistance; dz++) {
+          if (dx * dx + dz * dz > maxDistSq) continue;
+          const cx = pcx + dx;
+          const cz = pcz + dz;
+          this.activeKeys.add(chunkKey(cx, cz));
+          this.ensureChunk(cx, cz);
+        }
+      }
+
+      // Hide distant chunks and dispose very far chunks to keep memory bounded (important on iPad)
+      const unloadDist = renderDistance + 3;
+      const unloadDistSq = unloadDist * unloadDist;
+      for (const [key, chunk] of this.chunks.entries()) {
+        const visible = this.activeKeys.has(key);
+        if (!visible) {
+          const dcx = chunk.cx - pcx;
+          const dcz = chunk.cz - pcz;
+          if (dcx * dcx + dcz * dcz > unloadDistSq) {
+            if (chunk.solidMesh) {
+              this.group.remove(chunk.solidMesh);
+              chunk.solidMesh.geometry.dispose();
+              chunk.solidMesh = null;
+            }
+            if (chunk.waterMesh) {
+              this.group.remove(chunk.waterMesh);
+              chunk.waterMesh.geometry.dispose();
+              chunk.waterMesh = null;
+            }
+            this.chunks.delete(key);
+            this.dirtyChunks.delete(key);
+            continue;
+          }
+        }
+        if (chunk.solidMesh) chunk.solidMesh.visible = visible;
+        if (chunk.waterMesh) chunk.waterMesh.visible = visible;
       }
     }
 
-    // Hide distant chunks
-    for (const [key, chunk] of this.chunks.entries()) {
-      const visible = activeKeys.has(key);
-      if (chunk.solidMesh) chunk.solidMesh.visible = visible;
-      if (chunk.waterMesh) chunk.waterMesh.visible = visible;
-    }
-
-    // Rebuild at most 3 dirty chunks per frame for silky 60fps
-    let built = 0;
-    for (const key of activeKeys) {
-      const chunk = this.chunks.get(key);
-      if (chunk && chunk.dirty) {
-        this.buildChunkMesh(chunk);
-        chunk.dirty = false;
-        built++;
-        if (built >= 3) break;
+    // Rebuild at most 3 dirty visible chunks per frame for smooth frame pacing
+    if (this.dirtyChunks.size > 0) {
+      let built = 0;
+      for (const key of this.dirtyChunks) {
+        if (!this.activeKeys.has(key)) continue;
+        const chunk = this.chunks.get(key);
+        if (chunk && chunk.dirty) {
+          this.buildChunkMesh(chunk);
+          chunk.dirty = false;
+          this.dirtyChunks.delete(key);
+          built++;
+          if (built >= 3) break;
+        } else {
+          this.dirtyChunks.delete(key);
+        }
       }
     }
   }
 
   public rebuildAllDirtyImmediate() {
-    for (const chunk of this.chunks.values()) {
-      if (chunk.dirty) {
+    for (const key of Array.from(this.dirtyChunks)) {
+      const chunk = this.chunks.get(key);
+      if (chunk && chunk.dirty) {
         this.buildChunkMesh(chunk);
         chunk.dirty = false;
       }
+      this.dirtyChunks.delete(key);
     }
   }
 
@@ -734,6 +790,7 @@ export class VoxelWorld {
         const lz = ((z % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
         chunk.blocks[this.getIndex(lx, y, lz)] = bt;
         chunk.dirty = true;
+        this.dirtyChunks.add(chunkKey(cx, cz));
         if (lx === 0) this.markDirty(cx - 1, cz);
         if (lx === CHUNK_SIZE - 1) this.markDirty(cx + 1, cz);
         if (lz === 0) this.markDirty(cx, cz - 1);
@@ -768,5 +825,10 @@ export class VoxelWorld {
       }
     }
     this.chunks.clear();
+    this.dirtyChunks.clear();
+    this.activeKeys.clear();
+    this.lastCenterCx = null;
+    this.lastCenterCz = null;
+    this.lastRenderDistance = -1;
   }
 }
