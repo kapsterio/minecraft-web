@@ -1,3 +1,12 @@
+import {
+  AntiAddictionManager,
+  AntiAddictionSettings,
+  AntiAddictionStatus,
+  formatDurationMMSS,
+  formatMinutesCN,
+  generateMathChallenge,
+  MathChallenge,
+} from './antiAddiction';
 import { BLOCKS, ITEMS } from './blocks';
 import { HOTBAR_SIZE, Inventory, RECIPES } from './crafting';
 import { TextureAtlas } from './textures';
@@ -55,6 +64,8 @@ export interface UIHooks {
   onOpenPlayers: () => void;
   onOpenGuide: () => void;
   onOpenPause: () => void;
+  onOpenAntiAddiction: () => void;
+  onAntiAddictionUnlocked: () => void;
   onToggleFullscreen: () => void;
 }
 
@@ -63,6 +74,7 @@ export class GameUI {
   private atlas: TextureAtlas;
   private inventory: Inventory;
   private tutorial: TutorialManager;
+  private antiAddiction: AntiAddictionManager;
   private hooks: UIHooks;
 
   private startScreen!: HTMLElement;
@@ -87,6 +99,34 @@ export class GameUI {
   private guideModal!: HTMLElement;
   private pauseModal!: HTMLElement;
   private pauseFsBtn!: HTMLButtonElement;
+  private aaBadgeEl!: HTMLButtonElement;
+  private startAaSummaryEl!: HTMLElement;
+  private aaModal!: HTMLElement;
+  private aaStatsEl!: HTMLElement;
+  private aaGateBoxEl!: HTMLElement;
+  private aaGatePromptEl!: HTMLElement;
+  private aaGateInputEl!: HTMLInputElement;
+  private aaGateErrorEl!: HTMLElement;
+  private aaSettingsFormEl!: HTMLElement;
+  private aaLockModal!: HTMLElement;
+  private aaLockIconEl!: HTMLElement;
+  private aaLockTitleEl!: HTMLElement;
+  private aaLockDescEl!: HTMLElement;
+  private aaLockTimerWrapEl!: HTMLElement;
+  private aaLockTimerEl!: HTMLElement;
+  private aaLockProgressFillEl!: HTMLElement;
+  private aaLockTipsEl!: HTMLElement;
+  private aaLockSummaryEl!: HTMLElement;
+  private aaLockParentPanelEl!: HTMLElement;
+  private aaLockParentPromptEl!: HTMLElement;
+  private aaLockParentInputEl!: HTMLInputElement;
+  private aaLockParentErrorEl!: HTMLElement;
+  private aaLockParentActionsEl!: HTMLElement;
+  private aaLockUnlockToggleBtn!: HTMLButtonElement;
+  private aaParentUnlocked = false;
+  private aaLockParentUnlocked = false;
+  private aaMathChallenge: MathChallenge = generateMathChallenge();
+  private aaLockMathChallenge: MathChallenge = generateMathChallenge();
 
   private playerNameInput!: HTMLInputElement;
   private lanStatusBadge!: HTMLElement;
@@ -119,6 +159,7 @@ export class GameUI {
   private selectedWorldName = '主世界';
   private pendingDeleteWorldId: string | null = null;
   private pendingDeleteTimer: number | null = null;
+  private chatFocusTimer: number | null = null;
   private lastServerInfo: ServerInfo | null = null;
 
   public joystickZoneEl!: HTMLElement;
@@ -131,23 +172,35 @@ export class GameUI {
   public touchDownBtn!: HTMLElement;
 
   private selectedSwapSlot: number | null = null;
-  public activeModal: 'none' | 'start' | 'inventory' | 'pets' | 'players' | 'guide' | 'pause' = 'start';
+  public activeModal:
+    | 'none'
+    | 'start'
+    | 'inventory'
+    | 'pets'
+    | 'players'
+    | 'guide'
+    | 'pause'
+    | 'antiAddiction'
+    | 'antiAddictionLock' = 'start';
 
   constructor(
     root: HTMLElement,
     atlas: TextureAtlas,
     inventory: Inventory,
     tutorial: TutorialManager,
+    antiAddiction: AntiAddictionManager,
     hooks: UIHooks
   ) {
     this.root = root;
     this.atlas = atlas;
     this.inventory = inventory;
     this.tutorial = tutorial;
+    this.antiAddiction = antiAddiction;
     this.hooks = hooks;
     this.buildDOM();
     this.renderHotbar();
     this.renderTutorial();
+    this.updateAntiAddictionUI();
   }
 
   private buildDOM() {
@@ -163,6 +216,7 @@ export class GameUI {
 
       <div class="top-right-hud">
         <div class="status-pill" id="status-pill">☀️ 白天 · 🌿 青青草原</div>
+        <button class="aa-badge" id="aa-badge" type="button" title="点击查看防沉迷与家长设置">🛡️ 今日剩 60:00</button>
         <button class="mp-badge mp-only" id="mp-badge" type="button">🌐 联机在线 1 人</button>
         <div class="ocean-safe-badge" id="ocean-safe-badge">🛡️ 安全海洋区域 · 无任何怪物 · 畅游看鱼</div>
         <div class="touch-quick-bar">
@@ -291,6 +345,10 @@ export class GameUI {
             <button class="btn btn-secondary" id="btn-start-creative">✨ 单人创造</button>
             <button class="btn btn-secondary" id="btn-reset-world">🔄 重置单人世界</button>
           </div>
+          <div class="start-aa-bar" id="start-aa-bar">
+            <span class="start-aa-summary" id="start-aa-summary">🛡️ 健康防沉迷已开启 · 今日剩余 60 分钟</span>
+            <button class="btn btn-secondary btn-aa-mini" id="btn-start-aa-settings" type="button">⚙️ 家长设置</button>
+          </div>
           <div class="start-tip desktop-fs-only">💡 点击开始将自动进入浏览器全屏沉浸模式，随时可按 V 或 F11 切换全屏</div>
         </div>
       </div>
@@ -403,7 +461,140 @@ export class GameUI {
             <button class="btn desktop-fs-only" id="btn-toggle-fullscreen">🖥️ 进入全屏</button>
             <button class="btn" id="btn-toggle-mode">🔄 切换 生存 / 创造模式</button>
             <button class="btn btn-secondary" id="btn-save-game">💾 立即保存世界与宠物</button>
+            <button class="btn btn-secondary" id="btn-open-aa-pause">🛡️ 防沉迷与家长设置</button>
             <button class="btn btn-secondary" id="btn-open-guide-pause">📖 查看新手教程</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Anti-Addiction & Parental Settings Modal -->
+      <div class="modal-backdrop" id="aa-modal">
+        <div class="modal-box aa-modal-box">
+          <div class="modal-header">
+            <div class="modal-title">🛡️ 健康游戏防沉迷与家长设置</div>
+            <button class="btn btn-secondary" data-close-modal>关闭 (ESC)</button>
+          </div>
+          <div class="aa-stats-grid" id="aa-stats-grid"></div>
+
+          <div class="aa-gate-box" id="aa-gate-box">
+            <div class="aa-gate-title">🔐 家长验证后可修改防沉迷规则</div>
+            <div class="aa-gate-prompt" id="aa-gate-prompt"></div>
+            <div class="aa-gate-row">
+              <input class="lan-name-input aa-gate-input" id="aa-gate-input" type="password" inputmode="numeric" maxlength="8" placeholder="请输入验证答案" />
+              <button class="btn btn-green" id="btn-aa-gate-verify" type="button">验证进入</button>
+            </div>
+            <div class="aa-gate-error" id="aa-gate-error"></div>
+          </div>
+
+          <div class="aa-settings-form" id="aa-settings-form" style="display:none;">
+            <div class="aa-section-title">⚙️ 防沉迷规则配置</div>
+            <div class="aa-form-row">
+              <label for="aa-cfg-enabled">开启健康防沉迷保护</label>
+              <input type="checkbox" id="aa-cfg-enabled" class="aa-checkbox" />
+            </div>
+            <div class="aa-form-row">
+              <label for="aa-cfg-daily">每日累计时长上限</label>
+              <select id="aa-cfg-daily" class="aa-select">
+                <option value="30">30 分钟</option>
+                <option value="45">45 分钟</option>
+                <option value="60">60 分钟（推荐）</option>
+                <option value="90">90 分钟</option>
+                <option value="120">120 分钟</option>
+                <option value="0">不限时长</option>
+              </select>
+            </div>
+            <div class="aa-form-row">
+              <label for="aa-cfg-rest-interval">连续游玩护眼休息间隔</label>
+              <select id="aa-cfg-rest-interval" class="aa-select">
+                <option value="15">每 15 分钟提醒</option>
+                <option value="20">每 20 分钟提醒</option>
+                <option value="30">每 30 分钟提醒（推荐）</option>
+                <option value="45">每 45 分钟提醒</option>
+                <option value="0">关闭护眼提醒</option>
+              </select>
+            </div>
+            <div class="aa-form-row">
+              <label for="aa-cfg-rest-duration">每次护眼休息时长</label>
+              <select id="aa-cfg-rest-duration" class="aa-select">
+                <option value="30">30 秒</option>
+                <option value="60">1 分钟（推荐）</option>
+                <option value="120">2 分钟</option>
+                <option value="180">3 分钟</option>
+              </select>
+            </div>
+            <div class="aa-form-row">
+              <label for="aa-cfg-curfew-enabled">开启夜间护眼宵禁</label>
+              <input type="checkbox" id="aa-cfg-curfew-enabled" class="aa-checkbox" />
+            </div>
+            <div class="aa-form-row">
+              <label>夜间宵禁时段</label>
+              <div class="aa-curfew-range">
+                <select id="aa-cfg-curfew-start" class="aa-select">
+                  <option value="1230">20:30</option>
+                  <option value="1260">21:00</option>
+                  <option value="1290">21:30</option>
+                  <option value="1320">22:00</option>
+                  <option value="1350">22:30</option>
+                </select>
+                <span>至 次日</span>
+                <select id="aa-cfg-curfew-end" class="aa-select">
+                  <option value="420">07:00</option>
+                  <option value="450">07:30</option>
+                  <option value="480">08:00</option>
+                  <option value="510">08:30</option>
+                </select>
+              </div>
+            </div>
+            <div class="aa-form-row">
+              <label for="aa-cfg-pin">家长 4 位数字密码（留空则用算术题）</label>
+              <input class="lan-name-input aa-pin-input" id="aa-cfg-pin" type="password" inputmode="numeric" maxlength="4" placeholder="如 1234" />
+            </div>
+
+            <div class="aa-quick-actions">
+              <button class="btn btn-secondary" id="btn-aa-add-15" type="button">➕ 今日加 15 分钟</button>
+              <button class="btn btn-secondary" id="btn-aa-add-30" type="button">➕ 今日加 30 分钟</button>
+              <button class="btn btn-secondary" id="btn-aa-reset-today" type="button">🔄 重置今日已玩时长</button>
+            </div>
+            <div class="aa-save-row">
+              <button class="btn btn-green" id="btn-aa-save-settings" type="button">💾 保存防沉迷设置</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Anti-Addiction Lock / Eye-Care Rest Overlay (non-dismissible) -->
+      <div class="modal-backdrop aa-lock-backdrop" id="aa-lock-modal">
+        <div class="modal-box aa-lock-box">
+          <div class="aa-lock-icon" id="aa-lock-icon">👀</div>
+          <div class="aa-lock-title" id="aa-lock-title">护眼休息时间到啦</div>
+          <div class="aa-lock-desc" id="aa-lock-desc"></div>
+
+          <div class="aa-lock-timer-wrap" id="aa-lock-timer-wrap">
+            <div class="aa-lock-timer" id="aa-lock-timer">01:00</div>
+            <div class="aa-lock-progress"><div class="aa-lock-progress-fill" id="aa-lock-progress-fill"></div></div>
+          </div>
+
+          <div class="aa-lock-tips" id="aa-lock-tips">
+            💡 看看 5 米外的远处风景、眨眨眼睛、喝口水伸个懒腰，你的世界与小宠物已经自动安全保存啦！
+          </div>
+          <div class="aa-lock-summary" id="aa-lock-summary"></div>
+
+          <button class="btn btn-secondary aa-lock-parent-toggle" id="btn-aa-lock-parent-toggle" type="button">
+            🔐 家长验证解锁 / 延长时长
+          </button>
+
+          <div class="aa-lock-parent-panel" id="aa-lock-parent-panel" style="display:none;">
+            <div class="aa-gate-prompt" id="aa-lock-parent-prompt"></div>
+            <div class="aa-gate-row">
+              <input class="lan-name-input aa-gate-input" id="aa-lock-parent-input" type="password" inputmode="numeric" maxlength="8" placeholder="请输入验证答案" />
+              <button class="btn btn-green" id="btn-aa-lock-verify" type="button">验证</button>
+            </div>
+            <div class="aa-gate-error" id="aa-lock-parent-error"></div>
+            <div class="aa-lock-parent-actions" id="aa-lock-parent-actions" style="display:none;">
+              <button class="btn btn-green" id="btn-aa-lock-grant-15" type="button">⏰ 延长 15 分钟</button>
+              <button class="btn" id="btn-aa-lock-grant-30" type="button">⏰ 延长 30 分钟</button>
+              <button class="btn btn-secondary" id="btn-aa-lock-grant-today" type="button">🔓 今日不限时长</button>
+            </div>
           </div>
         </div>
       </div>
@@ -431,6 +622,30 @@ export class GameUI {
     this.guideModal = this.root.querySelector('#guide-modal')!;
     this.pauseModal = this.root.querySelector('#pause-modal')!;
     this.pauseFsBtn = this.root.querySelector('#btn-toggle-fullscreen') as HTMLButtonElement;
+    this.aaBadgeEl = this.root.querySelector('#aa-badge') as HTMLButtonElement;
+    this.startAaSummaryEl = this.root.querySelector('#start-aa-summary')!;
+    this.aaModal = this.root.querySelector('#aa-modal')!;
+    this.aaStatsEl = this.root.querySelector('#aa-stats-grid')!;
+    this.aaGateBoxEl = this.root.querySelector('#aa-gate-box')!;
+    this.aaGatePromptEl = this.root.querySelector('#aa-gate-prompt')!;
+    this.aaGateInputEl = this.root.querySelector('#aa-gate-input') as HTMLInputElement;
+    this.aaGateErrorEl = this.root.querySelector('#aa-gate-error')!;
+    this.aaSettingsFormEl = this.root.querySelector('#aa-settings-form')!;
+    this.aaLockModal = this.root.querySelector('#aa-lock-modal')!;
+    this.aaLockIconEl = this.root.querySelector('#aa-lock-icon')!;
+    this.aaLockTitleEl = this.root.querySelector('#aa-lock-title')!;
+    this.aaLockDescEl = this.root.querySelector('#aa-lock-desc')!;
+    this.aaLockTimerWrapEl = this.root.querySelector('#aa-lock-timer-wrap')!;
+    this.aaLockTimerEl = this.root.querySelector('#aa-lock-timer')!;
+    this.aaLockProgressFillEl = this.root.querySelector('#aa-lock-progress-fill')!;
+    this.aaLockTipsEl = this.root.querySelector('#aa-lock-tips')!;
+    this.aaLockSummaryEl = this.root.querySelector('#aa-lock-summary')!;
+    this.aaLockParentPanelEl = this.root.querySelector('#aa-lock-parent-panel')!;
+    this.aaLockParentPromptEl = this.root.querySelector('#aa-lock-parent-prompt')!;
+    this.aaLockParentInputEl = this.root.querySelector('#aa-lock-parent-input') as HTMLInputElement;
+    this.aaLockParentErrorEl = this.root.querySelector('#aa-lock-parent-error')!;
+    this.aaLockParentActionsEl = this.root.querySelector('#aa-lock-parent-actions')!;
+    this.aaLockUnlockToggleBtn = this.root.querySelector('#btn-aa-lock-parent-toggle') as HTMLButtonElement;
 
     this.playerNameInput = this.root.querySelector('#player-name-input') as HTMLInputElement;
     this.lanStatusBadge = this.root.querySelector('#lan-status-badge')!;
@@ -481,6 +696,10 @@ export class GameUI {
     this.root.querySelector('#touch-btn-guide')!.addEventListener('click', () => this.hooks.onOpenGuide());
     this.root.querySelector('#touch-btn-pause')!.addEventListener('click', () => this.hooks.onOpenPause());
     this.mpBadgeEl.addEventListener('click', () => this.hooks.onOpenPlayers());
+    this.aaBadgeEl.addEventListener('click', () => this.hooks.onOpenAntiAddiction());
+    this.root.querySelector('#btn-start-aa-settings')!.addEventListener('click', () => {
+      this.openAntiAddictionModal();
+    });
 
     this.btnCopyLanUrl.addEventListener('click', () => {
       if (this.primaryLanUrl) {
@@ -531,9 +750,11 @@ export class GameUI {
     this.chatInputEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
+        e.stopPropagation();
         submitChat();
       } else if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         this.closeChatInput();
         this.hooks.onCloseChat();
       }
@@ -573,31 +794,35 @@ export class GameUI {
     });
 
     // Event bindings
-    this.joinLanSurvivalBtn.addEventListener('click', () => {
+    const guardStart = (action: () => void) => {
+      if (this.antiAddiction.isLocked()) {
+        this.openAntiAddictionLock(this.antiAddiction.getStatus());
+        return;
+      }
       this.startScreen.style.display = 'none';
       this.activeModal = 'none';
-      this.hooks.onStartMultiplayer('survival', this.getPlayerName(), this.selectedWorldId || 'default');
+      action();
+    };
+
+    this.joinLanSurvivalBtn.addEventListener('click', () => {
+      guardStart(() => {
+        this.hooks.onStartMultiplayer('survival', this.getPlayerName(), this.selectedWorldId || 'default');
+      });
     });
     this.joinLanCreativeBtn.addEventListener('click', () => {
-      this.startScreen.style.display = 'none';
-      this.activeModal = 'none';
-      this.hooks.onStartMultiplayer('creative', this.getPlayerName(), this.selectedWorldId || 'default');
+      guardStart(() => {
+        this.hooks.onStartMultiplayer('creative', this.getPlayerName(), this.selectedWorldId || 'default');
+      });
     });
 
     this.root.querySelector('#btn-start-survival')!.addEventListener('click', () => {
-      this.startScreen.style.display = 'none';
-      this.activeModal = 'none';
-      this.hooks.onStartGame('survival', false);
+      guardStart(() => this.hooks.onStartGame('survival', false));
     });
     this.root.querySelector('#btn-start-creative')!.addEventListener('click', () => {
-      this.startScreen.style.display = 'none';
-      this.activeModal = 'none';
-      this.hooks.onStartGame('creative', false);
+      guardStart(() => this.hooks.onStartGame('creative', false));
     });
     this.root.querySelector('#btn-reset-world')!.addEventListener('click', () => {
-      this.startScreen.style.display = 'none';
-      this.activeModal = 'none';
-      this.hooks.onStartGame('survival', true);
+      guardStart(() => this.hooks.onStartGame('survival', true));
     });
 
     this.root.querySelector('#btn-resume')!.addEventListener('click', () => {
@@ -612,6 +837,9 @@ export class GameUI {
     this.root.querySelector('#btn-save-game')!.addEventListener('click', () => {
       this.hooks.onSaveGame();
     });
+    this.root.querySelector('#btn-open-aa-pause')!.addEventListener('click', () => {
+      this.openAntiAddictionModal();
+    });
     this.root.querySelector('#btn-open-guide-pause')!.addEventListener('click', () => {
       this.openModal('guide');
     });
@@ -619,10 +847,15 @@ export class GameUI {
       this.hooks.onOpenPlayers();
     });
 
+    this.bindAntiAddictionEvents();
+
     this.root.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        const wasStartVisible = this.startScreen.style.display !== 'none';
         this.closeAllModals();
-        this.hooks.onCloseModal();
+        if (!wasStartVisible) {
+          this.hooks.onCloseModal();
+        }
       });
     });
   }
@@ -856,7 +1089,8 @@ export class GameUI {
     }, 3200);
   }
 
-  public openModal(which: 'inventory' | 'pets' | 'players' | 'guide' | 'pause') {
+  public openModal(which: 'inventory' | 'pets' | 'players' | 'guide' | 'pause' | 'antiAddiction') {
+    if (this.activeModal === 'antiAddictionLock') return;
     this.closeAllModals();
     this.activeModal = which;
     if (which === 'inventory') this.invModal.classList.add('open');
@@ -864,6 +1098,7 @@ export class GameUI {
     if (which === 'players') this.playersModal.classList.add('open');
     if (which === 'guide') this.guideModal.classList.add('open');
     if (which === 'pause') this.pauseModal.classList.add('open');
+    if (which === 'antiAddiction') this.aaModal.classList.add('open');
   }
 
   public setFlyingTouchVisible(flying: boolean) {
@@ -1031,10 +1266,20 @@ export class GameUI {
   public openChatInput() {
     this.chatBoxEl.classList.add('input-open');
     this.chatInputWrapEl.style.display = 'block';
-    setTimeout(() => this.chatInputEl.focus(), 10);
+    if (this.chatFocusTimer !== null) clearTimeout(this.chatFocusTimer);
+    this.chatFocusTimer = window.setTimeout(() => {
+      this.chatFocusTimer = null;
+      if (this.isChatOpen()) {
+        this.chatInputEl.focus();
+      }
+    }, 10);
   }
 
   public closeChatInput() {
+    if (this.chatFocusTimer !== null) {
+      clearTimeout(this.chatFocusTimer);
+      this.chatFocusTimer = null;
+    }
     this.chatBoxEl.classList.remove('input-open');
     this.chatInputWrapEl.style.display = 'none';
     this.chatInputEl.blur();
@@ -1177,14 +1422,378 @@ export class GameUI {
     }
   }
 
-  public closeAllModals() {
+  private bindAntiAddictionEvents() {
+    const verifyGate = () => {
+      const val = this.aaGateInputEl.value.trim();
+      const status = this.antiAddiction.getStatus();
+      const ok = status.hasPin
+        ? this.antiAddiction.verifyParentPin(val)
+        : Number(val) === this.aaMathChallenge.answer;
+      if (!ok) {
+        this.aaGateErrorEl.textContent = status.hasPin ? '❌ 家长密码不正确，请重试' : '❌ 算术答案不对哦，请再算一下';
+        this.aaGateInputEl.value = '';
+        this.aaGateInputEl.focus();
+        return;
+      }
+      this.aaParentUnlocked = true;
+      this.aaGateErrorEl.textContent = '';
+      this.aaGateBoxEl.style.display = 'none';
+      this.aaSettingsFormEl.style.display = 'flex';
+      this.populateAntiAddictionForm();
+    };
+
+    this.root.querySelector('#btn-aa-gate-verify')!.addEventListener('click', verifyGate);
+    this.aaGateInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        verifyGate();
+      }
+    });
+
+    this.root.querySelector('#btn-aa-add-15')!.addEventListener('click', () => {
+      this.antiAddiction.grantBonusMinutes(15);
+      this.updateAntiAddictionUI();
+      this.showToast('⏰ 已为今日增加 15 分钟游戏时长');
+    });
+    this.root.querySelector('#btn-aa-add-30')!.addEventListener('click', () => {
+      this.antiAddiction.grantBonusMinutes(30);
+      this.updateAntiAddictionUI();
+      this.showToast('⏰ 已为今日增加 30 分钟游戏时长');
+    });
+    this.root.querySelector('#btn-aa-reset-today')!.addEventListener('click', () => {
+      this.antiAddiction.resetTodayUsage();
+      this.updateAntiAddictionUI();
+      this.showToast('🔄 今日已玩时长已清零');
+    });
+
+    this.root.querySelector('#btn-aa-save-settings')!.addEventListener('click', () => {
+      const enabled = (this.root.querySelector('#aa-cfg-enabled') as HTMLInputElement).checked;
+      const dailyLimitMinutes = Number((this.root.querySelector('#aa-cfg-daily') as HTMLSelectElement).value);
+      const restIntervalMinutes = Number((this.root.querySelector('#aa-cfg-rest-interval') as HTMLSelectElement).value);
+      const restDurationSeconds = Number((this.root.querySelector('#aa-cfg-rest-duration') as HTMLSelectElement).value);
+      const curfewEnabled = (this.root.querySelector('#aa-cfg-curfew-enabled') as HTMLInputElement).checked;
+      const curfewStartMinute = Number((this.root.querySelector('#aa-cfg-curfew-start') as HTMLSelectElement).value);
+      const curfewEndMinute = Number((this.root.querySelector('#aa-cfg-curfew-end') as HTMLSelectElement).value);
+      const pinRaw = (this.root.querySelector('#aa-cfg-pin') as HTMLInputElement).value.replace(/\D/g, '').slice(0, 4);
+
+      if (pinRaw.length > 0 && pinRaw.length < 4) {
+        this.showToast('⚠️ 家长密码需要为 4 位数字，或留空使用算术题验证');
+        return;
+      }
+
+      const patch: Partial<AntiAddictionSettings> = {
+        enabled,
+        dailyLimitMinutes,
+        restIntervalMinutes,
+        restDurationSeconds,
+        curfewEnabled,
+        curfewStartMinute,
+        curfewEndMinute,
+        parentPin: pinRaw,
+      };
+      this.antiAddiction.updateSettings(patch);
+      this.updateAntiAddictionUI();
+      this.showToast('🛡️ 防沉迷设置已保存生效！');
+      const wasStartVisible = this.startScreen.style.display !== 'none';
+      this.closeAllModals();
+      if (!wasStartVisible && !this.antiAddiction.isLocked()) {
+        this.hooks.onCloseModal();
+      }
+    });
+
+    // Lock modal parent unlock
+    this.aaLockUnlockToggleBtn.addEventListener('click', () => {
+      const isHidden = this.aaLockParentPanelEl.style.display === 'none';
+      this.aaLockParentPanelEl.style.display = isHidden ? 'flex' : 'none';
+      if (isHidden) {
+        this.refreshLockParentPrompt();
+        this.aaLockParentInputEl.focus();
+      }
+    });
+
+    const verifyLockParent = () => {
+      const val = this.aaLockParentInputEl.value.trim();
+      const status = this.antiAddiction.getStatus();
+      const ok = status.hasPin
+        ? this.antiAddiction.verifyParentPin(val)
+        : Number(val) === this.aaLockMathChallenge.answer;
+      if (!ok) {
+        this.aaLockParentErrorEl.textContent = status.hasPin ? '❌ 家长密码不正确' : '❌ 算术答案不对哦';
+        this.aaLockParentInputEl.value = '';
+        this.aaLockParentInputEl.focus();
+        return;
+      }
+      this.aaLockParentUnlocked = true;
+      this.aaLockParentErrorEl.textContent = '';
+      this.aaLockParentActionsEl.style.display = 'flex';
+    };
+
+    this.root.querySelector('#btn-aa-lock-verify')!.addEventListener('click', verifyLockParent);
+    this.aaLockParentInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        verifyLockParent();
+      }
+    });
+
+    const handleParentUnlockAction = (action: () => void, toastMsg: string) => {
+      if (!this.aaLockParentUnlocked) return;
+      action();
+      this.updateAntiAddictionUI();
+      if (!this.antiAddiction.isLocked()) {
+        this.closeAntiAddictionLock();
+        this.showToast(toastMsg);
+        this.hooks.onAntiAddictionUnlocked();
+      } else {
+        this.showToast(toastMsg);
+      }
+    };
+
+    this.root.querySelector('#btn-aa-lock-grant-15')!.addEventListener('click', () => {
+      const reason = this.antiAddiction.getStatus().lockReason;
+      handleParentUnlockAction(() => {
+        if (reason === 'rest') this.antiAddiction.skipCurrentRestBreak();
+        else if (reason === 'curfew') this.antiAddiction.bypassCurfewToday();
+        else this.antiAddiction.grantBonusMinutes(15);
+      }, reason === 'rest' ? '👀 家长已跳过本次护眼休息' : reason === 'curfew' ? '🌙 家长已临时解除今日夜间宵禁' : '⏰ 家长已延长 15 分钟游戏时间');
+    });
+
+    this.root.querySelector('#btn-aa-lock-grant-30')!.addEventListener('click', () => {
+      const reason = this.antiAddiction.getStatus().lockReason;
+      handleParentUnlockAction(() => {
+        if (reason === 'rest') this.antiAddiction.skipCurrentRestBreak();
+        if (reason === 'curfew') this.antiAddiction.bypassCurfewToday();
+        this.antiAddiction.grantBonusMinutes(30);
+      }, '⏰ 家长已延长 30 分钟游戏时间');
+    });
+
+    this.root.querySelector('#btn-aa-lock-grant-today')!.addEventListener('click', () => {
+      handleParentUnlockAction(() => {
+        this.antiAddiction.grantUnlimitedToday();
+      }, '🔓 家长已开启今日不限时长');
+    });
+  }
+
+  private populateAntiAddictionForm() {
+    const s = this.antiAddiction.settings;
+    (this.root.querySelector('#aa-cfg-enabled') as HTMLInputElement).checked = s.enabled;
+    (this.root.querySelector('#aa-cfg-daily') as HTMLSelectElement).value = String(s.dailyLimitMinutes);
+    (this.root.querySelector('#aa-cfg-rest-interval') as HTMLSelectElement).value = String(s.restIntervalMinutes);
+    (this.root.querySelector('#aa-cfg-rest-duration') as HTMLSelectElement).value = String(s.restDurationSeconds);
+    (this.root.querySelector('#aa-cfg-curfew-enabled') as HTMLInputElement).checked = s.curfewEnabled;
+    (this.root.querySelector('#aa-cfg-curfew-start') as HTMLSelectElement).value = String(s.curfewStartMinute);
+    (this.root.querySelector('#aa-cfg-curfew-end') as HTMLSelectElement).value = String(s.curfewEndMinute);
+    (this.root.querySelector('#aa-cfg-pin') as HTMLInputElement).value = s.parentPin;
+  }
+
+  private refreshLockParentPrompt() {
+    const status = this.antiAddiction.getStatus();
+    this.aaLockParentUnlocked = false;
+    this.aaLockParentActionsEl.style.display = 'none';
+    this.aaLockParentInputEl.value = '';
+    this.aaLockParentErrorEl.textContent = '';
+    if (status.hasPin) {
+      this.aaLockParentPromptEl.textContent = '请输入 4 位家长密码：';
+      this.aaLockParentInputEl.type = 'password';
+      this.aaLockParentInputEl.placeholder = '输入 4 位密码';
+    } else {
+      this.aaLockMathChallenge = generateMathChallenge();
+      this.aaLockParentPromptEl.textContent = `家长算术验证：${this.aaLockMathChallenge.question}`;
+      this.aaLockParentInputEl.type = 'text';
+      this.aaLockParentInputEl.placeholder = '输入计算结果';
+    }
+
+    const btn15 = this.root.querySelector('#btn-aa-lock-grant-15') as HTMLButtonElement;
+    if (status.lockReason === 'rest') {
+      btn15.textContent = '👀 跳过本次休息';
+    } else if (status.lockReason === 'curfew') {
+      btn15.textContent = '🌙 今日解除宵禁';
+    } else {
+      btn15.textContent = '⏰ 延长 15 分钟';
+    }
+  }
+
+  public openAntiAddictionModal() {
+    if (this.activeModal === 'antiAddictionLock') return;
+    this.openModal('antiAddiction');
+    this.aaParentUnlocked = false;
+    this.aaGateBoxEl.style.display = 'flex';
+    this.aaSettingsFormEl.style.display = 'none';
+    this.aaGateInputEl.value = '';
+    this.aaGateErrorEl.textContent = '';
+
+    const status = this.antiAddiction.getStatus();
+    if (status.hasPin) {
+      this.aaGatePromptEl.textContent = '请输入已设置的 4 位家长密码：';
+      this.aaGateInputEl.type = 'password';
+      this.aaGateInputEl.placeholder = '输入 4 位家长密码';
+    } else {
+      this.aaMathChallenge = generateMathChallenge();
+      this.aaGatePromptEl.textContent = `未设置家长密码，请先完成算术验证：${this.aaMathChallenge.question}`;
+      this.aaGateInputEl.type = 'text';
+      this.aaGateInputEl.placeholder = '输入计算结果';
+    }
+    this.renderAntiAddictionStats(status);
+  }
+
+  private renderAntiAddictionStats(status: AntiAddictionStatus) {
+    const remainingText = !status.enabled
+      ? '已关闭保护'
+      : status.remainingDailySeconds === null
+      ? '今日不限时长'
+      : formatDurationMMSS(status.remainingDailySeconds);
+
+    const restText = !status.enabled || status.remainingSessionSeconds === null
+      ? '已关闭'
+      : `${formatDurationMMSS(status.remainingSessionSeconds)} 后休息`;
+
+    const curfewText = !status.enabled || !status.curfewEnabled
+      ? '已关闭'
+      : status.curfewBypassedToday
+      ? '今日已临时解除'
+      : status.curfewLabel;
+
+    this.aaStatsEl.innerHTML = `
+      <div class="aa-stat-card">
+        <div class="aa-stat-label">今日已玩</div>
+        <div class="aa-stat-value">${formatMinutesCN(status.todaySeconds)}</div>
+      </div>
+      <div class="aa-stat-card">
+        <div class="aa-stat-label">今日剩余</div>
+        <div class="aa-stat-value ${status.warningLevel === 'critical' ? 'danger' : status.warningLevel === 'warn' ? 'warn' : ''}">${remainingText}</div>
+      </div>
+      <div class="aa-stat-card">
+        <div class="aa-stat-label">护眼倒计时</div>
+        <div class="aa-stat-value">${restText}</div>
+      </div>
+      <div class="aa-stat-card">
+        <div class="aa-stat-label">夜间宵禁</div>
+        <div class="aa-stat-value small">${curfewText}</div>
+      </div>
+    `;
+  }
+
+  public openAntiAddictionLock(status: AntiAddictionStatus) {
+    this.closeAllModals(true);
+    this.activeModal = 'antiAddictionLock';
+    this.aaLockModal.classList.add('open');
+    this.aaLockParentPanelEl.style.display = 'none';
+    this.aaLockParentUnlocked = false;
+    this.aaLockParentActionsEl.style.display = 'none';
+    this.renderLockContent(status);
+  }
+
+  public closeAntiAddictionLock() {
+    this.aaLockModal.classList.remove('open');
+    if (this.activeModal === 'antiAddictionLock') {
+      this.activeModal = this.startScreen.style.display !== 'none' ? 'start' : 'none';
+    }
+  }
+
+  private renderLockContent(status: AntiAddictionStatus) {
+    const todayStr = formatMinutesCN(status.todaySeconds);
+    this.aaLockSummaryEl.textContent = `📊 今日累计游玩：${todayStr}${
+      status.dailyLimitSeconds > 0 ? ` / 上限 ${Math.round(status.dailyLimitSeconds / 60)} 分钟` : ''
+    }`;
+
+    if (status.lockReason === 'rest') {
+      this.aaLockIconEl.textContent = '👀';
+      this.aaLockTitleEl.textContent = '护眼休息时间到啦！';
+      this.aaLockDescEl.textContent = `你已经连续开心探索了 ${this.antiAddiction.settings.restIntervalMinutes} 分钟，让眼睛和身体稍微放松一下吧~`;
+      this.aaLockTimerWrapEl.style.display = 'flex';
+      this.aaLockTimerEl.textContent = formatDurationMMSS(status.restCountdownSeconds);
+      const total = Math.max(1, this.antiAddiction.settings.restDurationSeconds);
+      const pct = Math.max(0, Math.min(100, ((total - status.restCountdownSeconds) / total) * 100));
+      this.aaLockProgressFillEl.style.width = `${pct.toFixed(1)}%`;
+      this.aaLockTipsEl.textContent = '🌿 远眺窗外 5 米以上的绿色风景，轻轻眨眨眼、喝口温水，倒计时结束后自动回到游戏！';
+      this.aaLockUnlockToggleBtn.textContent = '🔐 家长验证跳过休息';
+    } else if (status.lockReason === 'curfew') {
+      this.aaLockIconEl.textContent = '😴';
+      this.aaLockTitleEl.textContent = '夜深啦，进入夜间护眼宵禁';
+      this.aaLockDescEl.textContent = `当前处于夜间休息时段（${status.curfewLabel}），小狗、小猫和海豚们都已经盖好被子睡觉啦！`;
+      this.aaLockTimerWrapEl.style.display = 'none';
+      this.aaLockTipsEl.textContent = '🌙 你的世界建筑和小宠物已经自动安全保存。早睡早起精神好，明天白天再来一起冒险吧！';
+      this.aaLockUnlockToggleBtn.textContent = '🔐 家长验证临时解锁';
+    } else {
+      this.aaLockIconEl.textContent = '🌟';
+      this.aaLockTitleEl.textContent = '今日游戏时间已用完啦';
+      this.aaLockDescEl.textContent = '今天在方块世界创造了很多精彩回忆！为了保护视力与健康作息，今天先玩到这里吧。';
+      this.aaLockTimerWrapEl.style.display = 'none';
+      this.aaLockTipsEl.textContent = '💾 你的建筑、背包和小宠物都已自动保存好啦！明天 00:00 将自动重置游戏时长。';
+      this.aaLockUnlockToggleBtn.textContent = '🔐 家长验证延长时长';
+    }
+  }
+
+  public updateAntiAddictionUI() {
+    const status = this.antiAddiction.getStatus();
+
+    // Update top-right HUD badge
+    this.aaBadgeEl.classList.remove('warn', 'critical', 'off');
+    if (!status.enabled) {
+      this.aaBadgeEl.textContent = '🛡️ 防沉迷：已关闭';
+      this.aaBadgeEl.classList.add('off');
+    } else if (status.lockReason === 'curfew') {
+      this.aaBadgeEl.textContent = '🌙 夜间宵禁中';
+      this.aaBadgeEl.classList.add('critical');
+    } else if (status.lockReason === 'daily_limit') {
+      this.aaBadgeEl.textContent = '⏰ 今日时长已满';
+      this.aaBadgeEl.classList.add('critical');
+    } else if (status.lockReason === 'rest') {
+      this.aaBadgeEl.textContent = `👀 护眼休息 ${formatDurationMMSS(status.restCountdownSeconds)}`;
+      this.aaBadgeEl.classList.add('warn');
+    } else if (status.remainingDailySeconds !== null) {
+      this.aaBadgeEl.textContent = `🛡️ 今日剩 ${formatDurationMMSS(status.remainingDailySeconds)}`;
+      if (status.warningLevel === 'critical') this.aaBadgeEl.classList.add('critical');
+      else if (status.warningLevel === 'warn') this.aaBadgeEl.classList.add('warn');
+    } else {
+      this.aaBadgeEl.textContent = `🛡️ 已玩 ${formatDurationMMSS(status.todaySeconds)}`;
+    }
+
+    // Update start screen bar
+    if (!status.enabled) {
+      this.startAaSummaryEl.textContent = '🛡️ 健康防沉迷已关闭（可在家长设置中开启）';
+    } else if (status.lockReason === 'curfew') {
+      this.startAaSummaryEl.textContent = `🌙 夜间宵禁中（${status.curfewLabel}）· 暂不可进入游戏`;
+    } else if (status.lockReason === 'daily_limit') {
+      this.startAaSummaryEl.textContent = `⏰ 今日已玩 ${formatMinutesCN(status.todaySeconds)} · 时长已用完`;
+    } else if (status.remainingDailySeconds !== null) {
+      this.startAaSummaryEl.textContent = `🛡️ 健康防沉迷已开启 · 今日已玩 ${formatMinutesCN(status.todaySeconds)} · 剩余 ${formatMinutesCN(status.remainingDailySeconds)}`;
+    } else {
+      this.startAaSummaryEl.textContent = `🛡️ 健康防沉迷已开启 · 今日已玩 ${formatMinutesCN(status.todaySeconds)}（不限时长）`;
+    }
+
+    // Update modals if open
+    if (this.activeModal === 'antiAddiction') {
+      this.renderAntiAddictionStats(status);
+    }
+    if (this.activeModal === 'antiAddictionLock') {
+      if (status.lockReason === 'none') {
+        this.closeAntiAddictionLock();
+        this.hooks.onAntiAddictionUnlocked();
+      } else {
+        this.renderLockContent(status);
+      }
+    }
+  }
+
+  public closeAllModals(force = false) {
+    if (this.activeModal === 'antiAddictionLock' && !force) {
+      return;
+    }
+    this.closeChatInput();
     this.invModal.classList.remove('open');
     this.petModal.classList.remove('open');
     this.playersModal.classList.remove('open');
     this.guideModal.classList.remove('open');
     this.pauseModal.classList.remove('open');
+    this.aaModal.classList.remove('open');
+    if (force) {
+      this.aaLockModal.classList.remove('open');
+    }
     this.selectedSwapSlot = null;
-    if (this.activeModal !== 'start') {
+    if (this.startScreen.style.display !== 'none') {
+      this.activeModal = 'start';
+    } else if (this.activeModal !== 'start') {
       this.activeModal = 'none';
     }
   }

@@ -136,6 +136,13 @@ class SoundEngine {
     this.playNoise(0.08, 1200, 0.12);
     setTimeout(() => this.playNoise(0.08, 1000, 0.12), 90);
   }
+
+  playRestChime() {
+    // Soft, gentle wind-chime triad for eye-care / playtime reminders
+    this.playTone(523.25, 523.25, 0.22, 'sine', 0.1);
+    setTimeout(() => this.playTone(659.25, 659.25, 0.24, 'sine', 0.09), 150);
+    setTimeout(() => this.playTone(783.99, 783.99, 0.32, 'sine', 0.08), 310);
+  }
 }
 
 export const sound = new SoundEngine();

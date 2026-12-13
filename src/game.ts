@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AntiAddictionManager } from './antiAddiction';
 import { sound } from './audio';
 import { BLOCKS, ITEMS } from './blocks';
 import { HOTBAR_SIZE, Inventory, RECIPES } from './crafting';
@@ -35,6 +36,7 @@ export class MinecraftGame {
   private entities: EntityManager;
   private inventory: Inventory;
   private tutorial: TutorialManager;
+  private antiAddiction: AntiAddictionManager;
   private ui: GameUI;
   private mp: MultiplayerClient;
   private remotePlayers: RemotePlayerManager;
@@ -180,8 +182,9 @@ export class MinecraftGame {
 
     this.inventory = new Inventory();
     this.tutorial = new TutorialManager();
+    this.antiAddiction = new AntiAddictionManager();
 
-    this.ui = new GameUI(uiRoot, this.atlas, this.inventory, this.tutorial, {
+    this.ui = new GameUI(uiRoot, this.atlas, this.inventory, this.tutorial, this.antiAddiction, {
       onStartGame: (mode, resetWorld) => this.startGame(mode, resetWorld),
       onStartMultiplayer: (mode, playerName, worldId) => this.startMultiplayerGame(mode, playerName, worldId),
       onCreateLanWorld: (name, seed) => this.handleCreateLanWorld(name, seed),
@@ -273,8 +276,40 @@ export class MinecraftGame {
         if (!this.isTouchDevice) document.exitPointerLock?.();
         this.ui.openModal('pause');
       },
+      onOpenAntiAddiction: () => {
+        this.clearInputState();
+        if (!this.isTouchDevice) document.exitPointerLock?.();
+        this.ui.openAntiAddictionModal();
+      },
+      onAntiAddictionUnlocked: () => {
+        if (this.started && this.ui.activeModal === 'none') {
+          this.requestLock();
+        }
+      },
       onToggleFullscreen: () => this.toggleFullscreen(),
     });
+
+    this.antiAddiction.onWarning = (msg) => {
+      sound.playRestChime();
+      this.ui.showToast(msg);
+    };
+    this.antiAddiction.onLockStateChange = (reason) => {
+      if (reason !== 'none') {
+        if (this.started) {
+          this.clearInputState();
+          if (!this.isTouchDevice) document.exitPointerLock?.();
+          this.saveGame();
+          sound.playRestChime();
+          this.ui.openAntiAddictionLock(this.antiAddiction.getStatus());
+        }
+      } else if (this.ui.activeModal === 'antiAddictionLock') {
+        this.ui.closeAntiAddictionLock();
+        if (this.started) {
+          this.requestLock();
+        }
+      }
+      this.ui.updateAntiAddictionUI();
+    };
 
     this.ui.setInitialPlayerName(this.playerName);
     const urlWorldId = new URLSearchParams(window.location.search).get('world')?.trim();
@@ -940,7 +975,7 @@ export class MinecraftGame {
   }
 
   private requestLock() {
-    if (this.ui.activeModal !== 'none') return;
+    if (this.ui.activeModal !== 'none' || this.ui.isChatOpen()) return;
     if (this.isTouchDevice) return;
     try {
       const maybePromise = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
@@ -952,7 +987,7 @@ export class MinecraftGame {
         this.pointerLookFallback = true;
       }
       setTimeout(() => {
-        if (!this.isLocked && this.ui.activeModal === 'none' && !this.isTouchDevice) {
+        if (!this.isLocked && this.ui.activeModal === 'none' && !this.ui.isChatOpen() && !this.isTouchDevice) {
           this.pointerLookFallback = true;
         }
       }, 120);
@@ -1037,6 +1072,7 @@ export class MinecraftGame {
     });
 
     const saveOnLeave = () => {
+      this.antiAddiction.save();
       if (this.started) this.saveGame();
       if (this.isMultiplayer) this.mp.disconnect();
     };
@@ -1053,7 +1089,13 @@ export class MinecraftGame {
         this.pointerLookFallback = false;
       } else {
         this.clearInputState();
-        if (this.started && this.ui.activeModal === 'none' && !this.pointerLookFallback && !this.isTouchDevice) {
+        if (
+          this.started &&
+          this.ui.activeModal === 'none' &&
+          !this.ui.isChatOpen() &&
+          !this.pointerLookFallback &&
+          !this.isTouchDevice
+        ) {
           this.ui.openModal('pause');
         }
       }
@@ -1061,6 +1103,9 @@ export class MinecraftGame {
 
     this.renderer.domElement.addEventListener('click', () => {
       if (this.started && this.ui.activeModal === 'none' && !this.isLocked) {
+        if (this.ui.isChatOpen()) {
+          this.ui.closeChatInput();
+        }
         this.requestLock();
       }
     });
@@ -1130,8 +1175,9 @@ export class MinecraftGame {
     });
 
     window.addEventListener('keydown', (e) => {
-      // Ignore hotkeys while typing pet name
-      if (document.activeElement?.tagName === 'INPUT') return;
+      // Ignore hotkeys while typing in inputs/selects
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return;
 
       const code = e.code;
 
@@ -1147,7 +1193,13 @@ export class MinecraftGame {
         return;
       }
 
-      if (!this.started) return;
+      if (!this.started) {
+        if (code === 'Escape' && this.ui.activeModal === 'antiAddiction') {
+          this.ui.closeAllModals();
+        }
+        return;
+      }
+      if (this.ui.activeModal === 'antiAddictionLock') return;
 
       if (code === 'Escape') {
         if (this.ui.isChatOpen()) {
@@ -1168,8 +1220,8 @@ export class MinecraftGame {
       if (code === 'KeyT' && this.isMultiplayer && this.ui.activeModal === 'none') {
         e.preventDefault();
         this.clearInputState();
-        document.exitPointerLock?.();
         this.ui.openChatInput();
+        document.exitPointerLock?.();
         return;
       }
 
@@ -2144,8 +2196,11 @@ export class MinecraftGame {
       }
     }
 
+    const isActivelyPlaying = this.started && !document.hidden && this.ui.activeModal === 'none';
+    this.antiAddiction.tick(dt, isActivelyPlaying);
+
     this.entities.update(dt, this.playerPos, isNight, this.mode, (dmg) => {
-      if (this.mode !== 'survival') return;
+      if (this.mode !== 'survival' || this.ui.activeModal === 'antiAddictionLock') return;
       this.hp = Math.max(0, this.hp - dmg);
       sound.playHurt();
       this.ui.flashHurt();
@@ -2174,6 +2229,7 @@ export class MinecraftGame {
         this.entities.getAdoptedPets().length,
         inWater || biome === 'ocean'
       );
+      this.ui.updateAntiAddictionUI();
       if (this.isMultiplayer && this.ui.activeModal === 'players') {
         this.refreshPlayersModal();
       }
