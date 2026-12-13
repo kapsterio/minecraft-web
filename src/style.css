@@ -273,7 +273,7 @@ body.is-multiplayer .chat-box.mp-only {
   box-shadow: 0 4px 14px rgba(220, 38, 38, 0.35);
 }
 
-/* LAN Multiplayer Start Panel & Divider */
+/* Multiplayer Start Panel & Divider */
 .lan-panel {
   background: rgba(30, 41, 59, 0.72);
   border: 1px solid rgba(56, 189, 248, 0.35);
@@ -328,31 +328,6 @@ body.is-multiplayer .chat-box.mp-only {
   font-size: 13px;
   user-select: text;
   -webkit-user-select: text;
-}
-.lan-url-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
-}
-.lan-url-label {
-  color: #94a3b8;
-}
-.lan-url-pill {
-  background: rgba(15, 23, 42, 0.9);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  border-radius: 8px;
-  padding: 4px 10px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  color: #7dd3fc;
-  user-select: all;
-  -webkit-user-select: all;
-}
-.btn-copy-url {
-  padding: 5px 10px;
-  font-size: 11.5px;
 }
 .lan-worlds-wrap {
   display: flex;
@@ -579,17 +554,7 @@ body.is-touch .chat-box {
   font-size: 12px;
 }
 
-/* Players Modal */
-.players-lan-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.players-lan-item {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
+/* Room Info Modal */
 .player-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));

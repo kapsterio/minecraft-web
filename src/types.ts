@@ -154,6 +154,8 @@ export interface WorldSummary {
   id: string;
   name: string;
   seed: number;
+  creatorId: string | null;
+  creatorName: string | null;
   playerCount: number;
   players: { id: string; name: string; color: string; mode: GameMode }[];
   modifiedBlockCount: number;
@@ -167,5 +169,6 @@ export interface ServerInfo {
   lanUrls: string[];
   playerCount: number;
   defaultWorldId: string;
+  clientId?: string | null;
   worlds: WorldSummary[];
 }

@@ -128,9 +128,6 @@ export class GameUI {
 
   private playerNameInput!: HTMLInputElement;
   private lanStatusBadge!: HTMLElement;
-  private lanUrlRow!: HTMLElement;
-  private lanUrlText!: HTMLElement;
-  private btnCopyLanUrl!: HTMLButtonElement;
   private lanWorldsWrap!: HTMLElement;
   private lanWorldListEl!: HTMLElement;
   private lanNewWorldNameInput!: HTMLInputElement;
@@ -145,14 +142,12 @@ export class GameUI {
   private chatInputEl!: HTMLInputElement;
   private playersModal!: HTMLElement;
   private playersWorldBannerEl!: HTMLElement;
-  private playersLanListEl!: HTMLElement;
   private playerListEl!: HTMLElement;
   private playersOtherWorldsWrap!: HTMLElement;
   private playersOtherWorldsList!: HTMLElement;
   private resetSharedWorldBtn!: HTMLButtonElement;
   private resetSharedConfirmTimer: number | null = null;
   private resetSharedPendingConfirm = false;
-  private primaryLanUrl = '';
   private selectedWorldId = '';
   private selectedWorldName = '主世界';
   private pendingDeleteWorldId: string | null = null;
@@ -297,17 +292,12 @@ export class GameUI {
           </div>
           <div class="lan-panel">
             <div class="lan-panel-header">
-              <span class="lan-panel-title">🌐 局域网多人联机（支持多个共享世界）</span>
+              <span class="lan-panel-title">🌐 多人联机（支持多个共享世界）</span>
               <span class="lan-status-badge" id="lan-status-badge">⏳ 检测服务器中...</span>
             </div>
             <div class="lan-name-row">
               <label for="player-name-input">你的昵称：</label>
               <input class="lan-name-input" id="player-name-input" type="text" maxlength="12" placeholder="输入游戏昵称" />
-            </div>
-            <div class="lan-url-row" id="lan-url-row" style="display:none;">
-              <span class="lan-url-label">同 Wi-Fi 设备打开：</span>
-              <span class="lan-url-pill" id="lan-url-text"></span>
-              <button class="btn btn-secondary btn-copy-url" id="btn-copy-lan-url" type="button">复制地址</button>
             </div>
             <div class="lan-worlds-wrap" id="lan-worlds-wrap" style="display:none;">
               <div class="lan-worlds-label">🌍 选择要进入的共享世界：</div>
@@ -319,8 +309,8 @@ export class GameUI {
               </div>
             </div>
             <div class="lan-actions">
-              <button class="btn btn-green" id="btn-join-lan-survival" type="button">🌐 加入局域网世界 · 生存</button>
-              <button class="btn" id="btn-join-lan-creative" type="button">✨ 加入局域网世界 · 创造</button>
+              <button class="btn btn-green" id="btn-join-lan-survival" type="button">🌐 加入共享世界 · 生存</button>
+              <button class="btn" id="btn-join-lan-creative" type="button">✨ 加入共享世界 · 创造</button>
             </div>
           </div>
 
@@ -373,18 +363,14 @@ export class GameUI {
         </div>
       </div>
 
-      <!-- LAN Players Modal -->
+      <!-- Room Info Modal -->
       <div class="modal-backdrop" id="players-modal">
         <div class="modal-box">
           <div class="modal-header">
-            <div class="modal-title">🌐 局域网联机房间</div>
+            <div class="modal-title">🌐 房间信息</div>
             <button class="btn btn-secondary" data-close-modal>关闭 (U / ESC)</button>
           </div>
           <div class="players-world-banner" id="players-world-banner"></div>
-          <div class="players-room-info">
-            <div style="font-size:13px;color:#cbd5e1;margin-bottom:6px;">📱 让同一 Wi-Fi 下的 Mac / iPad / 手机浏览器打开以下地址即可直接加入当前世界：</div>
-            <div class="players-lan-list" id="players-lan-list"></div>
-          </div>
           <div style="font-size:13px;color:#94a3b8;margin:12px 0 8px;">当前世界在线玩家（点击可传送到队友身边）：</div>
           <div class="player-list" id="player-list"></div>
           <div class="players-other-worlds" id="players-other-worlds-wrap" style="display:none;">
@@ -417,9 +403,9 @@ export class GameUI {
             </div>
           </div>
           <div class="guide-section">
-            <h4>🌐 局域网多人联机</h4>
+            <h4>🌐 多人联机</h4>
             <p style="font-size:13px;color:#cbd5e1;line-height:1.6;">
-              只要多台设备连接同一个 Wi-Fi，用浏览器打开主机显示的局域网地址并选择「加入局域网世界」，就能进入同一个共享方块世界一起建造与探索！按 <b>T</b> 发送聊天消息，按 <b>U</b> 查看在线队友并一键传送到 TA 身边。你领养的小宠物也会同步展示给小伙伴们看哦。
+              打开游戏联机地址并选择「加入共享世界」，就能和家人、朋友一起进入同一个共享方块世界建造与探索！按 <b>T</b> 发送聊天消息，按 <b>U</b> 打开「房间信息」查看在线队友并一键传送到 TA 身边。你领养的小宠物也会同步展示给小伙伴们看哦。
             </p>
           </div>
           <div class="guide-section">
@@ -443,7 +429,7 @@ export class GameUI {
           <div class="modal-title" style="margin-bottom:14px;">⏸️ 游戏已暂停</div>
           <div style="display:flex;flex-direction:column;gap:10px;">
             <button class="btn btn-green" id="btn-resume">▶️ 继续游戏</button>
-            <button class="btn mp-only" id="btn-open-players-pause">🌐 联机玩家与房间信息</button>
+            <button class="btn mp-only" id="btn-open-players-pause">🌐 房间信息</button>
             <button class="btn desktop-fs-only" id="btn-toggle-fullscreen">🖥️ 进入全屏</button>
             <button class="btn" id="btn-toggle-mode">🔄 切换 生存 / 创造模式</button>
             <button class="btn btn-secondary" id="btn-save-game">💾 立即保存世界与宠物</button>
@@ -635,9 +621,6 @@ export class GameUI {
 
     this.playerNameInput = this.root.querySelector('#player-name-input') as HTMLInputElement;
     this.lanStatusBadge = this.root.querySelector('#lan-status-badge')!;
-    this.lanUrlRow = this.root.querySelector('#lan-url-row')!;
-    this.lanUrlText = this.root.querySelector('#lan-url-text')!;
-    this.btnCopyLanUrl = this.root.querySelector('#btn-copy-lan-url') as HTMLButtonElement;
     this.lanWorldsWrap = this.root.querySelector('#lan-worlds-wrap')!;
     this.lanWorldListEl = this.root.querySelector('#lan-world-list')!;
     this.lanNewWorldNameInput = this.root.querySelector('#lan-new-world-name') as HTMLInputElement;
@@ -652,7 +635,6 @@ export class GameUI {
     this.chatInputEl = this.root.querySelector('#chat-input') as HTMLInputElement;
     this.playersModal = this.root.querySelector('#players-modal')!;
     this.playersWorldBannerEl = this.root.querySelector('#players-world-banner')!;
-    this.playersLanListEl = this.root.querySelector('#players-lan-list')!;
     this.playerListEl = this.root.querySelector('#player-list')!;
     this.playersOtherWorldsWrap = this.root.querySelector('#players-other-worlds-wrap')!;
     this.playersOtherWorldsList = this.root.querySelector('#players-other-worlds-list')!;
@@ -685,15 +667,6 @@ export class GameUI {
     this.aaBadgeEl.addEventListener('click', () => this.hooks.onOpenAntiAddiction());
     this.root.querySelector('#btn-start-aa-settings')!.addEventListener('click', () => {
       this.openAntiAddictionModal();
-    });
-
-    this.btnCopyLanUrl.addEventListener('click', () => {
-      if (this.primaryLanUrl) {
-        const shareUrl = this.selectedWorldId
-          ? `${this.primaryLanUrl}/?world=${encodeURIComponent(this.selectedWorldId)}`
-          : this.primaryLanUrl;
-        void this.copyText(shareUrl);
-      }
     });
 
     const handleCreateWorld = async () => {
@@ -1101,7 +1074,6 @@ export class GameUI {
     if (!info) {
       this.lanStatusBadge.textContent = '⚪ 未检测到联机服务（可使用单人模式）';
       this.lanStatusBadge.classList.remove('online');
-      this.lanUrlRow.style.display = 'none';
       this.lanWorldsWrap.style.display = 'none';
       this.joinLanSurvivalBtn.disabled = true;
       this.joinLanCreativeBtn.disabled = true;
@@ -1123,20 +1095,18 @@ export class GameUI {
     this.joinLanSurvivalBtn.textContent = `🌐 加入「${this.selectedWorldName}」· 生存`;
     this.joinLanCreativeBtn.textContent = `✨ 加入「${this.selectedWorldName}」· 创造`;
 
-    const preferredUrl = info.lanUrls[0] || window.location.origin;
-    this.primaryLanUrl = preferredUrl;
-    this.lanUrlText.textContent =
-      this.selectedWorldId && this.selectedWorldId !== info.defaultWorldId
-        ? `${preferredUrl}/?world=${this.selectedWorldId}`
-        : preferredUrl;
-    this.lanUrlRow.style.display = 'flex';
     this.lanWorldsWrap.style.display = 'flex';
 
     this.renderStartWorldList(worlds);
   }
 
+  public getPlayerNameInput(): string {
+    return this.playerNameInput?.value?.trim() || '';
+  }
+
   private renderStartWorldList(worlds: WorldSummary[]) {
     this.lanWorldListEl.innerHTML = '';
+    const localClientId = this.lastServerInfo?.clientId || null;
     for (const w of worlds) {
       const item = document.createElement('div');
       item.className = 'lan-world-item' + (w.id === this.selectedWorldId ? ' active' : '');
@@ -1154,14 +1124,16 @@ export class GameUI {
       nameRow.className = 'lan-world-name';
       nameRow.textContent = `${w.id === this.selectedWorldId ? '✅ ' : '🌍 '}${w.name}`;
 
+      const creatorLabel = w.creatorName ? `👤 ${w.creatorName}` : '👤 系统默认';
       const meta = document.createElement('div');
       meta.className = 'lan-world-meta';
-      meta.textContent = `🌱 种子 ${w.seed} · 🧱 ${w.modifiedBlockCount} 处建造 · 👥 ${w.playerCount} 人在线`;
+      meta.textContent = `${creatorLabel} · 🌱 种子 ${w.seed} · 🧱 ${w.modifiedBlockCount} 处建造 · 👥 ${w.playerCount} 人在线`;
 
       main.append(nameRow, meta);
       item.appendChild(main);
 
-      if (worlds.length > 1 && w.playerCount === 0) {
+      const isCreator = Boolean(w.creatorId && localClientId && w.creatorId === localClientId);
+      if (worlds.length > 1 && w.playerCount === 0 && isCreator) {
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'btn btn-secondary lan-world-del-btn';
@@ -1255,33 +1227,14 @@ export class GameUI {
   }
 
   public renderPlayersModal(
-    lanUrls: string[],
-    currentWorld: { id: string; name: string; seed: number },
+    currentWorld: { id: string; name: string; seed: number; creatorName: string | null; isCreator: boolean },
     allWorlds: WorldSummary[],
     localPlayer: { name: string; color: string; mode: GameMode; x: number; y: number; z: number },
     remotePlayers: RemotePlayerData[]
   ) {
-    this.playersWorldBannerEl.textContent = `🌍 当前共享世界：${currentWorld.name}（种子 ${currentWorld.seed}）`;
-    this.playersLanListEl.innerHTML = '';
-    const baseUrls = lanUrls.length > 0 ? lanUrls : [window.location.origin];
-    const querySuffix = currentWorld.id && currentWorld.id !== 'default' ? `/?world=${encodeURIComponent(currentWorld.id)}` : '';
-    for (const base of baseUrls) {
-      const url = `${base}${querySuffix}`;
-      const chip = document.createElement('div');
-      chip.className = 'players-lan-item';
-      const span = document.createElement('span');
-      span.className = 'lan-url-pill';
-      span.textContent = url;
-      const btn = document.createElement('button');
-      btn.className = 'btn btn-secondary';
-      btn.type = 'button';
-      btn.textContent = '复制';
-      btn.addEventListener('click', () => {
-        void this.copyText(url);
-      });
-      chip.append(span, btn);
-      this.playersLanListEl.appendChild(chip);
-    }
+    const creatorInfo = currentWorld.creatorName ? `创建者：${currentWorld.creatorName}` : '系统默认世界';
+    this.playersWorldBannerEl.textContent = `🌍 当前共享世界：${currentWorld.name}（种子 ${currentWorld.seed} · ${creatorInfo}）`;
+    this.resetSharedWorldBtn.style.display = currentWorld.isCreator ? '' : 'none';
 
     this.playerListEl.innerHTML = '';
 
@@ -1359,31 +1312,6 @@ export class GameUI {
       }
     } else {
       this.playersOtherWorldsWrap.style.display = 'none';
-    }
-  }
-
-  private async copyText(text: string) {
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(text);
-        this.showToast(`📋 已复制联机地址：${text}`);
-        return;
-      }
-    } catch {
-      // fall through to textarea fallback
-    }
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-      this.showToast(`📋 已复制联机地址：${text}`);
-    } catch {
-      this.showToast(`🌐 请手动复制地址：${text}`);
     }
   }
 

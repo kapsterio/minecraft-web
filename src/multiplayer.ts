@@ -9,11 +9,46 @@ import {
   WorldSummary,
 } from './types';
 
+const CLIENT_TOKEN_STORAGE_KEY = 'minecraft_mac_client_token_v1';
+let memoryFallbackToken: string | null = null;
+
+function generateRandomToken(): string {
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID().replace(/-/g, '');
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint8Array(16);
+      crypto.getRandomValues(buf);
+      return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  }
+  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}`.slice(0, 32);
+}
+
+export function getOrCreateClientToken(): string {
+  try {
+    const existing = localStorage.getItem(CLIENT_TOKEN_STORAGE_KEY);
+    if (existing && existing.length >= 16) return existing;
+    const token = generateRandomToken();
+    localStorage.setItem(CLIENT_TOKEN_STORAGE_KEY, token);
+    return token;
+  } catch {
+    if (!memoryFallbackToken) {
+      memoryFallbackToken = generateRandomToken();
+    }
+    return memoryFallbackToken;
+  }
+}
+
 export interface WelcomePayload {
   playerId: string;
+  clientId?: string | null;
   player: RemotePlayerData;
   worldId: string;
   worldName: string;
+  worldCreatorId?: string | null;
+  worldCreatorName?: string | null;
   seed: number;
   timeOfDay: number;
   diffs: Record<string, number>;
@@ -43,6 +78,7 @@ export interface MultiplayerCallbacks {
   ) => void;
   onTimeSync?: (timeOfDay: number) => void;
   onWorldReset?: (seed: number, timeOfDay: number, resetBy: string) => void;
+  onError?: (message: string, code?: string) => void;
 }
 
 export async function fetchServerInfo(): Promise<ServerInfo | null> {
@@ -51,6 +87,7 @@ export async function fetchServerInfo(): Promise<ServerInfo | null> {
   try {
     const res = await fetch('/api/server-info', {
       cache: 'no-store',
+      headers: { 'X-Client-Token': getOrCreateClientToken() },
       signal: controller.signal,
     });
     if (!res.ok) return null;
@@ -65,12 +102,16 @@ export async function fetchServerInfo(): Promise<ServerInfo | null> {
 
 export async function createLanWorld(
   name: string,
-  seed?: string
+  seed?: string,
+  creatorName?: string
 ): Promise<{ world: WorldSummary; serverInfo: ServerInfo }> {
   const res = await fetch('/api/worlds', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, seed }),
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Client-Token': getOrCreateClientToken(),
+    },
+    body: JSON.stringify({ name, seed, creatorName }),
   });
   const data = (await res.json()) as { world?: WorldSummary; serverInfo?: ServerInfo; error?: string };
   if (!res.ok || !data.world || !data.serverInfo) {
@@ -82,6 +123,7 @@ export async function createLanWorld(
 export async function deleteLanWorld(worldId: string): Promise<{ ok: boolean; serverInfo: ServerInfo }> {
   const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}`, {
     method: 'DELETE',
+    headers: { 'X-Client-Token': getOrCreateClientToken() },
   });
   const data = (await res.json()) as { ok?: boolean; serverInfo?: ServerInfo; error?: string };
   if (!res.ok || !data.serverInfo) {
@@ -102,6 +144,7 @@ export class MultiplayerClient {
 
   public connected = false;
   public playerId: string | null = null;
+  public clientId: string | null = null;
   public playerColor = '#38bdf8';
   public serverInfo: ServerInfo | null = null;
 
@@ -149,6 +192,7 @@ export class MultiplayerClient {
           name: this.playerName,
           mode: this.playerMode,
           worldId: this.worldId,
+          clientToken: getOrCreateClientToken(),
         });
       });
 
@@ -201,6 +245,7 @@ export class MultiplayerClient {
       case 'welcome': {
         const payload = msg as unknown as WelcomePayload;
         this.playerId = payload.playerId;
+        this.clientId = payload.clientId ?? payload.serverInfo?.clientId ?? null;
         this.playerColor = payload.player.color;
         this.serverInfo = payload.serverInfo;
         this.callbacks.onWelcome?.(payload);
@@ -283,6 +328,13 @@ export class MultiplayerClient {
           Number(msg.seed),
           Number(msg.timeOfDay),
           String(msg.resetBy || '玩家')
+        );
+        break;
+      }
+      case 'error': {
+        this.callbacks.onError?.(
+          String(msg.message || '操作失败'),
+          typeof msg.code === 'string' ? msg.code : undefined
         );
         break;
       }

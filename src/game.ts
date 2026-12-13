@@ -44,6 +44,8 @@ export class MinecraftGame {
   private playerName = '冒险家';
   private currentWorldId = 'default';
   private currentWorldName = '主世界';
+  private currentWorldCreatorId: string | null = null;
+  private currentWorldCreatorName: string | null = null;
   private serverInfo: ServerInfo | null = null;
   private serverPollTimer: number | null = null;
   private petSyncTimer = 0;
@@ -363,7 +365,8 @@ export class MinecraftGame {
 
   private async handleCreateLanWorld(name: string, seed: string) {
     try {
-      const { world, serverInfo } = await createLanWorld(name, seed);
+      const creatorName = this.ui.getPlayerNameInput() || this.playerName;
+      const { world, serverInfo } = await createLanWorld(name, seed, creatorName);
       this.serverInfo = serverInfo;
       this.ui.selectStartWorld(world.id);
       this.ui.updateStartServerInfo(serverInfo);
@@ -724,6 +727,8 @@ export class MinecraftGame {
     this.currentWorldId = worldId || 'default';
     const knownWorld = this.serverInfo?.worlds.find((w) => w.id === this.currentWorldId);
     this.currentWorldName = knownWorld?.name || '主世界';
+    this.currentWorldCreatorId = knownWorld?.creatorId ?? null;
+    this.currentWorldCreatorName = knownWorld?.creatorName ?? null;
     const initialSeed = knownWorld?.seed ?? 202612;
 
     localStorage.setItem(PLAYER_NAME_KEY, this.playerName);
@@ -758,12 +763,14 @@ export class MinecraftGame {
       },
       onDisconnected: () => {
         this.ui.updateMultiplayerBadge(false, 1 + this.remotePlayers.getPlayers().length, this.currentWorldName);
-        this.ui.showToast('🔴 与局域网服务器断开，正在自动重连...');
+        this.ui.showToast('🔴 与联机服务器断开，正在自动重连...');
       },
       onWelcome: (payload) => {
         this.serverInfo = payload.serverInfo;
         this.currentWorldId = payload.worldId || this.currentWorldId;
         this.currentWorldName = payload.worldName || this.currentWorldName;
+        this.currentWorldCreatorId = payload.worldCreatorId ?? null;
+        this.currentWorldCreatorName = payload.worldCreatorName ?? null;
         if (this.world.seed !== payload.seed) {
           this.world.setSeed(payload.seed);
           this.world.updateChunksAround(0, 0, 4);
@@ -883,6 +890,9 @@ export class MinecraftGame {
         this.ui.addChatMessage({ system: true, text: `🔄 ${resetBy} 重置了共享多人世界！` });
         this.ui.showToast(`🔄 ${resetBy} 重置了共享多人世界！`);
       },
+      onError: (message) => {
+        this.ui.showToast(`⚠️ ${message}`);
+      },
     });
 
     void this.enterFullscreen(true);
@@ -910,14 +920,18 @@ export class MinecraftGame {
   }
 
   private refreshPlayersModal() {
-    const urls = this.serverInfo?.lanUrls ?? [];
     const allWorlds = this.serverInfo?.worlds ?? [];
+    const localClientId = this.mp.clientId ?? this.serverInfo?.clientId ?? null;
+    const isCreator = Boolean(
+      this.currentWorldCreatorId && localClientId && this.currentWorldCreatorId === localClientId
+    );
     this.ui.renderPlayersModal(
-      urls,
       {
         id: this.currentWorldId,
         name: this.currentWorldName,
         seed: this.world.seed,
+        creatorName: this.currentWorldCreatorName,
+        isCreator,
       },
       allWorlds,
       {

@@ -8,7 +8,7 @@ function lanMultiplayerPlugin(): Plugin {
       const addr = httpServer.address();
       const port = addr && typeof addr === 'object' ? addr.port : 5173;
       const lanUrls = getLanUrls(port);
-      console.log('\n🌐 局域网多人联机服务已开启（同一 Wi-Fi 设备打开以下地址即可一起玩）：');
+      console.log('\n🌐 多人联机服务已开启（访问以下地址即可一起玩）：');
       if (lanUrls.length > 0) {
         for (const url of lanUrls) {
           console.log(`   ➜  ${url}`);

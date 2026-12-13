@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,8 +11,12 @@ const MAX_WORLDS = 24;
 const WORLD_HEIGHT = 64;
 const MAX_BLOCK_ID = 28;
 const BEDROCK_BLOCK_ID = 19;
+const MAX_WORLD_COORD = 2048;
+const MAX_DIFFS_PER_WORLD = 100000;
+const MAX_PETS_PER_PLAYER = 12;
 const PET_SPECIES = new Set(['dog', 'cat', 'fox', 'rabbit']);
 const WORLD_ID_RE = /^[a-zA-Z0-9_-]{1,36}$/;
+const CREATOR_ID_RE = /^[a-f0-9]{16}$/;
 const PLAYER_COLORS = [
   '#38bdf8',
   '#f472b6',
@@ -71,6 +76,30 @@ function sanitizeMode(raw) {
 
 function toFinite(val, fallback = 0) {
   return typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+}
+
+export function hashClientToken(rawToken) {
+  if (typeof rawToken !== 'string') return null;
+  const trimmed = rawToken.trim();
+  if (trimmed.length < 8 || trimmed.length > 128) return null;
+  return crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 16);
+}
+
+function getHeaderString(req, name) {
+  const val = req?.headers?.[name.toLowerCase()];
+  if (Array.isArray(val)) return val[0] || '';
+  return typeof val === 'string' ? val : '';
+}
+
+function checkRateBucket(buckets, key, maxCount, windowMs) {
+  const now = Date.now();
+  let bucket = buckets.get(key);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + windowMs };
+    buckets.set(key, bucket);
+  }
+  bucket.count += 1;
+  return bucket.count <= maxCount;
 }
 
 function parseSeed(raw) {
@@ -165,7 +194,18 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
 
   const worlds = new Map(); // worldId -> WorldRecord
   const clientWorld = new Map(); // WsClient -> WorldRecord
+  const clientRateLimits = new Map(); // WsClient -> Map<bucketName, { count, resetAt }>
+  const worldCreateRateLimits = new Map(); // ip -> { count, resetAt }
   let nextPlayerSeq = 1;
+
+  function allowClientAction(client, action, maxCount, windowMs) {
+    let map = clientRateLimits.get(client);
+    if (!map) {
+      map = new Map();
+      clientRateLimits.set(client, map);
+    }
+    return checkRateBucket(map, action, maxCount, windowMs);
+  }
 
   function ensureWorldsDir() {
     if (!fs.existsSync(worldsDir)) {
@@ -177,8 +217,23 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
     return path.join(worldsDir, `${worldId}.json`);
   }
 
-  function createWorldRecord({ id, name, seed, timeOfDay = 0.25, createdAt, updatedAt, diffs }) {
+  function createWorldRecord({
+    id,
+    name,
+    seed,
+    timeOfDay = 0.25,
+    createdAt,
+    updatedAt,
+    creatorId = null,
+    creatorName = null,
+    diffs,
+  }) {
     const now = Date.now();
+    const validCreatorId = typeof creatorId === 'string' && CREATOR_ID_RE.test(creatorId) ? creatorId : null;
+    const validCreatorName =
+      validCreatorId && typeof creatorName === 'string' && creatorName.trim()
+        ? sanitizeName(creatorName, 1)
+        : null;
     const record = {
       id,
       name,
@@ -186,6 +241,8 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       timeOfDay: typeof timeOfDay === 'number' && Number.isFinite(timeOfDay) ? ((timeOfDay % 1) + 1) % 1 : 0.25,
       createdAt: typeof createdAt === 'number' && Number.isFinite(createdAt) ? createdAt : now,
       updatedAt: typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? updatedAt : now,
+      creatorId: validCreatorId,
+      creatorName: validCreatorName,
       diffs: new Map(),
       players: new Map(), // WsClient -> PlayerRecord
       pets: new Map(), // `${ownerId}:${petId}` -> SharedPetRecord
@@ -215,6 +272,8 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
         timeOfDay: world.timeOfDay,
         createdAt: world.createdAt,
         updatedAt: world.updatedAt,
+        creatorId: world.creatorId,
+        creatorName: world.creatorName,
         diffs: Object.fromEntries(world.diffs),
       });
       const tmpFile = `${targetFile}.tmp`;
@@ -254,6 +313,8 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
             timeOfDay: parsed.timeOfDay,
             createdAt: parsed.createdAt,
             updatedAt: parsed.updatedAt,
+            creatorId: parsed.creatorId ?? null,
+            creatorName: parsed.creatorName ?? null,
             diffs: parsed.diffs,
           });
           worlds.set(id, record);
@@ -315,6 +376,8 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       id: world.id,
       name: world.name,
       seed: world.seed,
+      creatorId: world.creatorId,
+      creatorName: world.creatorName,
       playerCount: world.players.size,
       players: Array.from(world.players.values()).map((p) => ({
         id: p.id,
@@ -328,7 +391,7 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
     };
   }
 
-  function getServerInfo() {
+  function getServerInfo({ isPublic = false, clientId = null } = {}) {
     const port = resolvePort();
     const sortedWorlds = Array.from(worlds.values())
       .sort((a, b) => {
@@ -347,10 +410,28 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
     return {
       online: true,
       port,
-      lanUrls: getLanUrls(port),
+      lanUrls: isPublic ? [] : getLanUrls(port),
       playerCount: totalPlayers,
       defaultWorldId: defaultWorld ? defaultWorld.id : DEFAULT_WORLD_ID,
+      clientId,
       worlds: sortedWorlds,
+    };
+  }
+
+  function publicPlayerView(player) {
+    return {
+      id: player.id,
+      name: player.name,
+      color: player.color,
+      x: player.x,
+      y: player.y,
+      z: player.z,
+      yaw: player.yaw,
+      pitch: player.pitch,
+      mode: player.mode,
+      heldItemId: player.heldItemId,
+      inWater: player.inWater,
+      isFlying: player.isFlying,
     };
   }
 
@@ -382,8 +463,10 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       if (!world) return;
 
       const seq = nextPlayerSeq++;
+      const clientId = hashClientToken(msg.clientToken);
       const player = {
         id: `p_${seq}`,
+        clientId,
         name: sanitizeName(msg.name, seq),
         color: PLAYER_COLORS[(seq - 1) % PLAYER_COLORS.length],
         x: toFinite(msg.x, 0.5),
@@ -397,7 +480,8 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
         isFlying: Boolean(msg.isFlying),
       };
 
-      const otherPlayers = Array.from(world.players.values());
+      const otherPlayers = Array.from(world.players.values()).map(publicPlayerView);
+      const selfPublic = publicPlayerView(player);
       world.players.set(client, player);
       clientWorld.set(client, world);
 
@@ -405,15 +489,18 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
         JSON.stringify({
           type: 'welcome',
           playerId: player.id,
-          player,
+          clientId,
+          player: selfPublic,
           worldId: world.id,
           worldName: world.name,
+          worldCreatorId: world.creatorId,
+          worldCreatorName: world.creatorName,
           seed: world.seed,
           timeOfDay: world.timeOfDay,
           diffs: Object.fromEntries(world.diffs),
           players: otherPlayers,
           pets: Array.from(world.pets.values()),
-          serverInfo: getServerInfo(),
+          serverInfo: getServerInfo({ isPublic: Boolean(client.isPublic), clientId }),
         })
       );
 
@@ -421,7 +508,7 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
         world,
         {
           type: 'player_join',
-          player,
+          player: selfPublic,
         },
         client
       );
@@ -468,6 +555,7 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       }
 
       case 'player_action': {
+        if (!allowClientAction(client, 'player_action', 15, 1000)) return;
         if (msg.action === 'swing') {
           broadcastToWorld(
             currentWorld,
@@ -483,6 +571,7 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       }
 
       case 'block_update': {
+        if (!allowClientAction(client, 'block_update', 40, 1000)) return;
         const x = Number(msg.x);
         const y = Number(msg.y);
         const z = Number(msg.z);
@@ -491,6 +580,8 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
           !Number.isInteger(x) ||
           !Number.isInteger(y) ||
           !Number.isInteger(z) ||
+          Math.abs(x) > MAX_WORLD_COORD ||
+          Math.abs(z) > MAX_WORLD_COORD ||
           y < 1 ||
           y > WORLD_HEIGHT - 2 ||
           !Number.isInteger(block) ||
@@ -500,7 +591,11 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
         ) {
           return;
         }
-        currentWorld.diffs.set(`${x},${y},${z}`, block);
+        const key = `${x},${y},${z}`;
+        if (!currentWorld.diffs.has(key) && currentWorld.diffs.size >= MAX_DIFFS_PER_WORLD) {
+          return;
+        }
+        currentWorld.diffs.set(key, block);
         scheduleSave(currentWorld);
         broadcastToWorld(
           currentWorld,
@@ -518,6 +613,7 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       }
 
       case 'chat': {
+        if (!allowClientAction(client, 'chat', 5, 5000)) return;
         if (typeof msg.text !== 'string') return;
         const text = msg.text.replace(/[\r\n\t]/g, ' ').trim().slice(0, 120);
         if (!text) return;
@@ -556,6 +652,14 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
           const raw = msg.pet;
           const petId = typeof raw.id === 'string' ? raw.id.slice(0, 48) : '';
           if (!petId || !PET_SPECIES.has(raw.species)) return;
+          const petKey = `${existing.id}:${petId}`;
+          if (!currentWorld.pets.has(petKey)) {
+            let ownedCount = 0;
+            for (const p of currentWorld.pets.values()) {
+              if (p.ownerId === existing.id) ownedCount++;
+            }
+            if (ownedCount >= MAX_PETS_PER_PLAYER) return;
+          }
           const pet = {
             id: petId,
             species: raw.species,
@@ -570,7 +674,7 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
             z: toFinite(raw.z, existing.z),
             yaw: toFinite(raw.yaw, 0),
           };
-          currentWorld.pets.set(`${existing.id}:${pet.id}`, pet);
+          currentWorld.pets.set(petKey, pet);
           broadcastToWorld(
             currentWorld,
             {
@@ -621,6 +725,16 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       }
 
       case 'world_reset': {
+        if (!currentWorld.creatorId || existing.clientId !== currentWorld.creatorId) {
+          client.send(
+            JSON.stringify({
+              type: 'error',
+              code: 'NOT_CREATOR',
+              message: '只有该世界的创建者才能重置此世界',
+            })
+          );
+          return;
+        }
         currentWorld.diffs.clear();
         currentWorld.timeOfDay = 0.25;
         currentWorld.dirty = true;
@@ -638,6 +752,7 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
   }
 
   function handleClientDisconnect(client) {
+    clientRateLimits.delete(client);
     const world = clientWorld.get(client);
     if (!world) return;
     clientWorld.delete(client);
@@ -666,9 +781,30 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
     },
   });
 
-  httpServer.on('upgrade', wsServer.handleUpgrade);
+  function attachUpgrade(targetHttpServer, { isPublic = false, verifyUpgrade = null, getClientIp = null } = {}) {
+    targetHttpServer.on('upgrade', (req, socket, head) => {
+      if (typeof verifyUpgrade === 'function') {
+        const verdict = verifyUpgrade(req);
+        if (verdict && verdict.allowed === false) {
+          const status = verdict.status || 401;
+          const statusText = verdict.statusText || 'Unauthorized';
+          socket.write(`HTTP/1.1 ${status} ${statusText}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+          socket.destroy();
+          return;
+        }
+      }
+      const clientIp = typeof getClientIp === 'function' ? getClientIp(req) : req.socket?.remoteAddress || 'unknown';
+      wsServer.handleUpgrade(req, socket, head, { isPublic, clientIp });
+    });
+  }
 
-  function handleApiRequest(req, res) {
+  attachUpgrade(httpServer, {
+    isPublic: Boolean(options.isPublic),
+    verifyUpgrade: options.verifyUpgrade ?? null,
+    getClientIp: options.getClientIp ?? null,
+  });
+
+  function handleApiRequest(req, res, requestMeta = {}) {
     let pathname = '/';
     try {
       pathname = new URL(req.url || '/', 'http://localhost').pathname;
@@ -676,27 +812,48 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       return false;
     }
 
+    const isPublic = Boolean(requestMeta.isPublic);
+    const clientIp = requestMeta.clientIp || req.socket?.remoteAddress || 'unknown';
+    const requesterId = hashClientToken(getHeaderString(req, 'x-client-token'));
+
     if (req.method === 'GET' && pathname === '/api/server-info') {
-      sendJson(res, 200, getServerInfo());
+      sendJson(res, 200, getServerInfo({ isPublic, clientId: requesterId }));
       return true;
     }
 
     if (req.method === 'POST' && pathname === '/api/worlds') {
+      if (!checkRateBucket(worldCreateRateLimits, clientIp, 5, 10 * 60 * 1000)) {
+        sendJson(res, 429, { error: '创建世界过于频繁，请稍后再试' });
+        return true;
+      }
       readJsonBody(req)
         .then((body) => {
           if (worlds.size >= MAX_WORLDS) {
             sendJson(res, 400, { error: `最多支持创建 ${MAX_WORLDS} 个共享世界` });
             return;
           }
+          const creatorId = requesterId || hashClientToken(body?.clientToken);
+          if (!creatorId) {
+            sendJson(res, 400, { error: '缺少客户端身份标识，请刷新页面后重试' });
+            return;
+          }
+          const creatorName = sanitizeName(body?.creatorName, 1);
           const name = sanitizeWorldName(body?.name, `世界 ${worlds.size + 1}`);
           const seed = parseSeed(body?.seed);
           const id = `w_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-          const record = createWorldRecord({ id, name, seed, timeOfDay: 0.25 });
+          const record = createWorldRecord({
+            id,
+            name,
+            seed,
+            timeOfDay: 0.25,
+            creatorId,
+            creatorName,
+          });
           worlds.set(id, record);
           saveWorldImmediate(record, true);
           sendJson(res, 201, {
             world: summarizeWorld(record),
-            serverInfo: getServerInfo(),
+            serverInfo: getServerInfo({ isPublic, clientId: creatorId }),
           });
         })
         .catch(() => {
@@ -706,7 +863,13 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
     }
 
     if (req.method === 'DELETE' && pathname.startsWith('/api/worlds/')) {
-      const worldId = decodeURIComponent(pathname.slice('/api/worlds/'.length));
+      let worldId = '';
+      try {
+        worldId = decodeURIComponent(pathname.slice('/api/worlds/'.length));
+      } catch {
+        sendJson(res, 400, { error: '无效的世界 ID' });
+        return true;
+      }
       if (!WORLD_ID_RE.test(worldId)) {
         sendJson(res, 400, { error: '无效的世界 ID' });
         return true;
@@ -714,6 +877,10 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       const world = worlds.get(worldId);
       if (!world) {
         sendJson(res, 404, { error: '世界不存在' });
+        return true;
+      }
+      if (!world.creatorId || !requesterId || world.creatorId !== requesterId) {
+        sendJson(res, 403, { error: '只有该世界的创建者才能删除此世界' });
         return true;
       }
       if (worlds.size <= 1) {
@@ -735,7 +902,7 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
       } catch {
         // ignore unlink errors
       }
-      sendJson(res, 200, { ok: true, serverInfo: getServerInfo() });
+      sendJson(res, 200, { ok: true, serverInfo: getServerInfo({ isPublic, clientId: requesterId }) });
       return true;
     }
 
@@ -791,6 +958,7 @@ export function attachMultiplayerServer(httpServer, middlewares, options = {}) {
   return {
     getServerInfo,
     handleApiRequest,
+    attachUpgrade,
     close,
   };
 }

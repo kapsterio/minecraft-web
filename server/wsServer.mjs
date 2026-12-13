@@ -1,7 +1,30 @@
 import crypto from 'node:crypto';
 
 const WS_MAGIC_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024; // 4 MB safety limit
+const MAX_PAYLOAD_BYTES = 64 * 1024; // 64 KB safety limit
+const MAX_BUFFER_BYTES = 128 * 1024; // 128 KB pending frame buffer cap
+const DEFAULT_MAX_CONNECTIONS = 40;
+const DEFAULT_MAX_CONNECTIONS_PER_IP = 6;
+
+function rejectUpgrade(socket, statusCode, statusText) {
+  socket.write(
+    `HTTP/1.1 ${statusCode} ${statusText}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`
+  );
+  socket.destroy();
+}
+
+function isOriginAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  const host = req.headers.host;
+  if (!host) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.host.toLowerCase() === String(host).toLowerCase();
+  } catch {
+    return false;
+  }
+}
 
 function encodeFrame(opcode, payloadBuf) {
   const len = payloadBuf.length;
@@ -28,8 +51,24 @@ function encodeFrame(opcode, payloadBuf) {
  * Create a lightweight zero-dependency RFC 6455 WebSocket server suitable
  * for attaching to Vite's HTTP server or a standalone Node HTTP server.
  */
-export function createWebSocketServer({ path = '/ws', onConnection }) {
+export function createWebSocketServer({
+  path = '/ws',
+  onConnection,
+  maxConnections = DEFAULT_MAX_CONNECTIONS,
+  maxConnectionsPerIp = DEFAULT_MAX_CONNECTIONS_PER_IP,
+  checkOrigin = true,
+  verifyUpgrade = null,
+  getClientIp = null,
+}) {
   const clients = new Set();
+  const ipCounts = new Map();
+
+  const resolveIp = (req) => {
+    if (typeof getClientIp === 'function') {
+      return getClientIp(req) || 'unknown';
+    }
+    return req.socket?.remoteAddress || 'unknown';
+  };
 
   const heartbeatTimer = setInterval(() => {
     for (const client of clients) {
@@ -43,7 +82,7 @@ export function createWebSocketServer({ path = '/ws', onConnection }) {
   }, 25000);
   heartbeatTimer.unref?.();
 
-  function handleUpgrade(req, socket, head) {
+  function handleUpgrade(req, socket, head, upgradeMeta = {}) {
     let pathname = '/';
     try {
       pathname = new URL(req.url || '/', 'http://localhost').pathname;
@@ -57,10 +96,33 @@ export function createWebSocketServer({ path = '/ws', onConnection }) {
       return;
     }
 
+    if (checkOrigin && !isOriginAllowed(req)) {
+      rejectUpgrade(socket, 403, 'Forbidden');
+      return;
+    }
+
+    if (typeof verifyUpgrade === 'function') {
+      const verdict = verifyUpgrade(req, upgradeMeta);
+      if (verdict && verdict.allowed === false) {
+        rejectUpgrade(socket, verdict.status || 401, verdict.statusText || 'Unauthorized');
+        return;
+      }
+    }
+
+    const clientIp = upgradeMeta.clientIp || resolveIp(req);
+    if (clients.size >= maxConnections) {
+      rejectUpgrade(socket, 503, 'Service Unavailable');
+      return;
+    }
+    const currentIpCount = ipCounts.get(clientIp) || 0;
+    if (currentIpCount >= maxConnectionsPerIp) {
+      rejectUpgrade(socket, 429, 'Too Many Requests');
+      return;
+    }
+
     const wsKey = req.headers['sec-websocket-key'];
     if (!wsKey || typeof wsKey !== 'string') {
-      socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
-      socket.destroy();
+      rejectUpgrade(socket, 400, 'Bad Request');
       return;
     }
 
@@ -92,6 +154,8 @@ export function createWebSocketServer({ path = '/ws', onConnection }) {
 
     const client = {
       alive: true,
+      ip: clientIp,
+      isPublic: Boolean(upgradeMeta.isPublic),
       get readyState() {
         return closed || socket.destroyed ? 3 : 1;
       },
@@ -145,6 +209,12 @@ export function createWebSocketServer({ path = '/ws', onConnection }) {
       if (!clients.has(client)) return;
       closed = true;
       clients.delete(client);
+      const count = (ipCounts.get(clientIp) || 1) - 1;
+      if (count <= 0) {
+        ipCounts.delete(clientIp);
+      } else {
+        ipCounts.set(clientIp, count);
+      }
       buffer = Buffer.alloc(0);
       fragChunks = [];
       for (const fn of closeHandlers) {
@@ -263,9 +333,15 @@ export function createWebSocketServer({ path = '/ws', onConnection }) {
     };
 
     clients.add(client);
+    ipCounts.set(clientIp, currentIpCount + 1);
 
     socket.on('data', (chunk) => {
       if (closed) return;
+      if (buffer.length + chunk.length > MAX_BUFFER_BYTES) {
+        client.close(1009);
+        client.terminate();
+        return;
+      }
       buffer = buffer.length > 0 ? Buffer.concat([buffer, chunk]) : chunk;
       processFrames();
     });

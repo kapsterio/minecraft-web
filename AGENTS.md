@@ -4,7 +4,7 @@ Guidance for AI coding agents working in this repository (`minecraft-mac-edition
 
 ## Project Overview
 
-A 3D voxel sandbox game inspired by Minecraft, built with **TypeScript + Vite + Three.js (WebGL)** for macOS desktop (keyboard/mouse/trackpad) and LAN-accessible mobile/tablet browsers (multi-touch controls).
+A 3D voxel sandbox game inspired by Minecraft, built with **TypeScript + Vite + Three.js (WebGL)** for macOS desktop (keyboard/mouse/trackpad) and mobile/tablet browsers (multi-touch controls), with built-in multiplayer support.
 
 ### Core Product Invariants (Must Preserve)
 
@@ -27,10 +27,10 @@ A 3D voxel sandbox game inspired by Minecraft, built with **TypeScript + Vite + 
 ## Commands
 
 - **Install dependencies**: `npm install`
-- **Start local + LAN dev server** (`http://localhost:5173` & `http://<LAN_IP>:5173`): `npm run dev`
+- **Start dev server** (`http://localhost:5173`): `npm run dev`
 - **Type-check & production build**: `npm run build` (runs `tsc && vite build`)
 - **Preview production build**: `npm run preview`
-- **Start standalone LAN multiplayer server** (serves `dist/` + WebSocket): `npm run lan`
+- **Start standalone multiplayer server** (serves `dist/` + WebSocket): `npm run lan`
 - **macOS double-click launcher**: `./start.command`
 
 Always run `npm run build` after code changes to verify there are no TypeScript or bundling errors.
@@ -38,10 +38,10 @@ Always run `npm run build` after code changes to verify there are no TypeScript 
 ## Architecture & File Map
 
 - `index.html` — App shell & mobile/iOS viewport configuration.
-- `vite.config.ts` — Vite config with `server.host = true` and embedded LAN multiplayer middleware plugin.
+- `vite.config.ts` — Vite config with `server.host = true` and embedded multiplayer middleware plugin.
 - `README.md` — Project overview, quick-start instructions, controls, and directory layout.
 - `docs/GAME_MECHANICS.md` — Authoritative game mechanics, numeric parameters, protocols, and persistence specification.
-- `server/lanServer.mjs` — Standalone production HTTP + LAN multiplayer server (`npm run lan`).
+- `server/lanServer.mjs` — Standalone production HTTP + multiplayer server (`npm run lan`).
 - `server/multiplayerServer.mjs` — Multi-world management (`.lan-worlds/`), REST APIs (`/api/server-info`, `/api/worlds`), WebSocket state/block/chat/pet synchronization, and world persistence.
 - `server/wsServer.mjs` — Zero-dependency RFC 6455 WebSocket server implementation.
 - `src/main.ts` — Entry point mounting `MinecraftGame`.
@@ -53,10 +53,10 @@ Always run `npm run build` after code changes to verify there are no TypeScript 
 - `src/crafting.ts` — Crafting recipes (`RECIPES`) and 27-slot `Inventory` (first 9 slots = hotbar, includes starter kit).
 - `src/audio.ts` — Procedural Web Audio API sound effects (`sound`).
 - `src/entities.ts` — Voxel entity models, AI, and particle system (`EntityManager`) for pets, peaceful sea creatures, and land mobs.
-- `src/multiplayer.ts` — LAN multiplayer WebSocket client and world REST helpers.
+- `src/multiplayer.ts` — Multiplayer WebSocket client and world REST helpers.
 - `src/remotePlayers.ts` — 3D voxel avatars, name tags, and smooth interpolation for remote players (`RemotePlayerManager`).
 - `src/antiAddiction.ts` — Daily playtime limits, eye-care rest breaks, nighttime curfew, and parental verification (`AntiAddictionManager`).
-- `src/ui.ts` — DOM-based HUD, Start Screen (single-player + LAN multi-world lobby), Inventory & Crafting modal (`E`), Pet Panel (`P`), Guide modal (`H`), Online Players modal (`U`), Chat (`T`), Anti-Addiction modals, Pause menu, and touch control widgets (`GameUI`).
+- `src/ui.ts` — DOM-based HUD, Start Screen (single-player + multiplayer multi-world lobby), Inventory & Crafting modal (`E`), Pet Panel (`P`), Guide modal (`H`), Room Info modal (`U`), Chat (`T`), Anti-Addiction modals, Pause menu, and touch control widgets (`GameUI`).
 - `src/game.ts` — Main Three.js game loop, sky/day-night cycle, AABB physics (walk, touch sprint, jump, swim, creative fly), pointer lock + keyboard + multi-touch input handling, mining/placing, multiplayer sync, and `localStorage` auto-save (`minecraft_mac_save_v1`, `minecraft_mac_mp_player_v1_<worldId>`).
 - `src/style.css` — Desktop and responsive mobile/tablet styles (`body.is-touch` and `@media (max-width: 900px)`).
 
@@ -70,7 +70,7 @@ Always run `npm run build` after code changes to verify there are no TypeScript 
   1. Extend `PetSpecies` in `src/types.ts`.
   2. Add voxel model in `buildPetMesh()`, default names in `PET_DEFAULT_NAMES`, and happy SFX in `src/audio.ts`.
   3. Add species label in `SPECIES_LABEL` (`src/ui.ts`) and favorite food mapping in `src/blocks.ts`.
-- **Persistence**: Single-player world edits, inventory, player position, and tamed pets are stored in `localStorage` under `minecraft_mac_save_v1`; multiplayer per-world player profiles under `minecraft_mac_mp_player_v1_<worldId>`; anti-addiction settings/usage under `minecraft_mac_anti_addiction_v1`; shared LAN worlds under `.lan-worlds/<worldId>.json`. Keep deserialization backwards-compatible when adding new saved fields.
+- **Persistence**: Single-player world edits, inventory, player position, and tamed pets are stored in `localStorage` under `minecraft_mac_save_v1`; multiplayer per-world player profiles under `minecraft_mac_mp_player_v1_<worldId>`; anti-addiction settings/usage under `minecraft_mac_anti_addiction_v1`; shared multiplayer worlds under `.lan-worlds/<worldId>.json`. Keep deserialization backwards-compatible when adding new saved fields.
 - **UI language**: All user-facing strings, item names, tooltips, and help prompts are in Simplified Chinese (`zh-CN`).
 - **Documentation Sync (文档同步约束)**: Whenever modifying code that changes gameplay mechanics, numeric parameters, controls/keybindings, blocks/items/recipes, entities/AI, UI/modals, multiplayer protocols, persistence schemas, startup commands, or file structure, you **must** synchronously update the corresponding documentation as part of the same task:
   - `docs/GAME_MECHANICS.md` — Update whenever gameplay rules, numeric constants, controls, systems, protocols, or save formats change.
