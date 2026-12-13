@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ITEMS } from './blocks';
 import { sound } from './audio';
-import { GameMode, ItemId, PetSpecies, PetSummary } from './types';
+import { GameMode, ItemId, PetSpecies, PetSummary, SharedPetData } from './types';
 import { SEA_LEVEL, VoxelWorld } from './world';
 
 const PET_DEFAULT_NAMES: Record<PetSpecies, string[]> = {
@@ -38,6 +38,11 @@ export interface PetEntity {
   wanderTimer: number;
   wanderDir: THREE.Vector2;
   animTime: number;
+  ownerId?: string;
+  ownerName?: string;
+  isRemote?: boolean;
+  targetPos?: THREE.Vector3;
+  targetYaw?: number;
 }
 
 interface SeaCreature {
@@ -68,6 +73,11 @@ interface LandMob {
   wanderTimer: number;
   wanderDir: THREE.Vector2;
   animTime: number;
+  ownerId?: string;
+  ownerName?: string;
+  isRemote?: boolean;
+  targetPos?: THREE.Vector3;
+  targetYaw?: number;
 }
 
 function disposeObject3D(obj: THREE.Object3D) {
@@ -614,9 +624,13 @@ export class EntityManager {
     origin: THREE.Vector3,
     dir: THREE.Vector3,
     heldItemId: ItemId | null
-  ): { action: 'adopted' | 'sit' | 'follow' | 'petted' | 'need_food'; pet: PetEntity } | null {
+  ): { action: 'adopted' | 'sit' | 'follow' | 'petted' | 'need_food' | 'other_owner'; pet: PetEntity } | null {
     const pet = this.findLookedAtPet(origin, dir);
     if (!pet) return null;
+
+    if (pet.isRemote) {
+      return { action: 'other_owner', pet };
+    }
 
     const itemDef = heldItemId ? ITEMS[heldItemId] : null;
     const isLikedFood =
@@ -676,7 +690,7 @@ export class EntityManager {
 
   public getAdoptedPets(): PetSummary[] {
     return this.pets
-      .filter((p) => p.tamed)
+      .filter((p) => p.tamed && !p.isRemote)
       .map((p) => ({
         id: p.id,
         species: p.species,
@@ -688,6 +702,124 @@ export class EntityManager {
         y: Math.round(p.pos.y),
         z: Math.round(p.pos.z),
       }));
+  }
+
+  public getOwnedSharedPets(ownerId: string, ownerName: string): SharedPetData[] {
+    return this.pets
+      .filter((p) => p.tamed && !p.isRemote)
+      .map((p) => ({
+        id: p.id,
+        species: p.species,
+        name: p.name,
+        ownerId,
+        ownerName,
+        collarColor: p.collarColor,
+        sitting: p.sitting,
+        hearts: p.hearts,
+        x: p.pos.x,
+        y: p.pos.y,
+        z: p.pos.z,
+        yaw: p.yaw,
+      }));
+  }
+
+  public getOwnedPetPositions(): { id: string; x: number; y: number; z: number; yaw: number; sitting: boolean }[] {
+    return this.pets
+      .filter((p) => p.tamed && !p.isRemote)
+      .map((p) => ({
+        id: p.id,
+        x: p.pos.x,
+        y: p.pos.y,
+        z: p.pos.z,
+        yaw: p.yaw,
+        sitting: p.sitting,
+      }));
+  }
+
+  public upsertRemotePet(data: SharedPetData): PetEntity {
+    const fullId = `${data.ownerId}:${data.id}`;
+    const existing = this.pets.find((p) => p.isRemote && p.id === fullId);
+    if (existing) {
+      existing.name = data.name;
+      existing.sitting = data.sitting;
+      existing.hearts = data.hearts;
+      existing.ownerName = data.ownerName;
+      if (existing.targetPos) {
+        existing.targetPos.set(data.x, data.y, data.z);
+      } else {
+        existing.targetPos = new THREE.Vector3(data.x, data.y, data.z);
+      }
+      existing.targetYaw = data.yaw;
+      return existing;
+    }
+
+    const { root, collarMesh, legs, tail } = buildPetMesh(data.species, data.collarColor);
+    collarMesh.visible = true;
+    root.position.set(data.x, data.y, data.z);
+    this.group.add(root);
+
+    const pet: PetEntity = {
+      id: fullId,
+      species: data.species,
+      name: data.name,
+      tamed: true,
+      sitting: data.sitting,
+      hearts: data.hearts,
+      collarColor: data.collarColor,
+      mesh: root,
+      collarMesh,
+      legs,
+      tail,
+      pos: new THREE.Vector3(data.x, data.y, data.z),
+      vel: new THREE.Vector3(),
+      yaw: data.yaw,
+      wanderTimer: 0,
+      wanderDir: new THREE.Vector2(1, 0),
+      animTime: Math.random() * 10,
+      ownerId: data.ownerId,
+      ownerName: data.ownerName,
+      isRemote: true,
+      targetPos: new THREE.Vector3(data.x, data.y, data.z),
+      targetYaw: data.yaw,
+    };
+    this.pets.push(pet);
+    return pet;
+  }
+
+  public updateRemotePetPositions(
+    ownerId: string,
+    updates: { id: string; x: number; y: number; z: number; yaw: number; sitting: boolean }[]
+  ) {
+    for (const u of updates) {
+      const fullId = `${ownerId}:${u.id}`;
+      const pet = this.pets.find((p) => p.isRemote && p.id === fullId);
+      if (!pet) continue;
+      if (!pet.targetPos) pet.targetPos = new THREE.Vector3(u.x, u.y, u.z);
+      else pet.targetPos.set(u.x, u.y, u.z);
+      pet.targetYaw = u.yaw;
+      pet.sitting = u.sitting;
+    }
+  }
+
+  public removeRemotePetsByOwner(ownerId: string, specificPetId?: string) {
+    for (let i = this.pets.length - 1; i >= 0; i--) {
+      const p = this.pets[i];
+      if (!p.isRemote || p.ownerId !== ownerId) continue;
+      if (specificPetId && p.id !== `${ownerId}:${specificPetId}`) continue;
+      this.group.remove(p.mesh);
+      disposeObject3D(p.mesh);
+      this.pets.splice(i, 1);
+    }
+  }
+
+  public clearRemotePets() {
+    for (let i = this.pets.length - 1; i >= 0; i--) {
+      const p = this.pets[i];
+      if (!p.isRemote) continue;
+      this.group.remove(p.mesh);
+      disposeObject3D(p.mesh);
+      this.pets.splice(i, 1);
+    }
   }
 
   public renamePet(id: string, newName: string) {
@@ -738,7 +870,7 @@ export class EntityManager {
 
   public serializePets() {
     return this.pets
-      .filter((p) => p.tamed)
+      .filter((p) => p.tamed && !p.isRemote)
       .map((p) => ({
         species: p.species,
         name: p.name,
@@ -760,6 +892,37 @@ export class EntityManager {
     // 1. Update Pets
     for (const pet of this.pets) {
       pet.animTime += dt;
+
+      if (pet.isRemote) {
+        let moving = false;
+        if (pet.targetPos) {
+          const dist = pet.pos.distanceTo(pet.targetPos);
+          if (dist > 12) {
+            pet.pos.copy(pet.targetPos);
+          } else {
+            const alpha = 1 - Math.exp(-dt * 10);
+            pet.pos.lerp(pet.targetPos, alpha);
+            moving = dist > 0.06;
+          }
+        }
+        if (pet.targetYaw !== undefined) {
+          let diff = pet.targetYaw - pet.yaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          pet.yaw += diff * (1 - Math.exp(-dt * 12));
+        }
+        pet.mesh.position.copy(pet.pos);
+        if (pet.sitting) {
+          pet.mesh.position.y -= 0.14;
+        }
+        pet.mesh.rotation.y = pet.yaw;
+        pet.tail.rotation.y = Math.sin(pet.animTime * 9) * 0.45;
+        pet.legs.forEach((leg, i) => {
+          leg.rotation.x = moving ? Math.sin(pet.animTime * 10 + (i % 2 === 0 ? 0 : Math.PI)) * 0.55 : 0;
+        });
+        continue;
+      }
+
       let moveX = 0;
       let moveZ = 0;
       const speed = pet.tamed ? 4.4 : 1.7;

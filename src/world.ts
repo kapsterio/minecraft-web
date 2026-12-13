@@ -368,6 +368,34 @@ export class VoxelWorld {
     return true;
   }
 
+  /**
+   * Apply a block update received from the multiplayer server without eagerly
+   * generating distant unloaded chunks.
+   */
+  public applyRemoteBlock(wx: number, wy: number, wz: number, block: BlockType): boolean {
+    const x = Math.floor(wx);
+    const y = Math.floor(wy);
+    const z = Math.floor(wz);
+    if (y < 1 || y >= WORLD_HEIGHT - 1) return false;
+
+    this.modifiedBlocks.set(posKey(x, y, z), block);
+
+    const cx = Math.floor(x / CHUNK_SIZE);
+    const cz = Math.floor(z / CHUNK_SIZE);
+    const chunk = this.chunks.get(chunkKey(cx, cz));
+    if (chunk) {
+      const lx = ((x % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+      const lz = ((z % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+      chunk.blocks[this.getIndex(lx, y, lz)] = block;
+      chunk.dirty = true;
+      if (lx === 0) this.markDirty(cx - 1, cz);
+      if (lx === CHUNK_SIZE - 1) this.markDirty(cx + 1, cz);
+      if (lz === 0) this.markDirty(cx, cz - 1);
+      if (lz === CHUNK_SIZE - 1) this.markDirty(cx, cz + 1);
+    }
+    return true;
+  }
+
   private markDirty(cx: number, cz: number) {
     const c = this.chunks.get(chunkKey(cx, cz));
     if (c) c.dirty = true;

@@ -119,3 +119,51 @@ export interface TutorialStep {
   hint: string;
   completed: boolean;
 }
+
+export interface RemotePlayerData {
+  id: string;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  pitch: number;
+  mode: GameMode;
+  heldItemId: ItemId | null;
+  inWater: boolean;
+  isFlying: boolean;
+}
+
+export interface SharedPetData {
+  id: string;
+  species: PetSpecies;
+  name: string;
+  ownerId: string;
+  ownerName: string;
+  collarColor: string;
+  sitting: boolean;
+  hearts: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface ChatMessage {
+  playerId: string;
+  name: string;
+  color: string;
+  text: string;
+  ts: number;
+}
+
+export interface ServerInfo {
+  online: boolean;
+  port: number;
+  lanUrls: string[];
+  playerCount: number;
+  players: { id: string; name: string; color: string; mode: GameMode }[];
+  seed: number;
+  modifiedBlockCount: number;
+}

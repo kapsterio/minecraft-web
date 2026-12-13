@@ -2,7 +2,7 @@ import { BLOCKS, ITEMS } from './blocks';
 import { HOTBAR_SIZE, Inventory, RECIPES } from './crafting';
 import { TextureAtlas } from './textures';
 import { TutorialManager } from './tutorial';
-import { BiomeType, GameMode, ItemId, PetSpecies, PetSummary } from './types';
+import { BiomeType, ChatMessage, GameMode, ItemId, PetSpecies, PetSummary, RemotePlayerData, ServerInfo } from './types';
 
 const SPECIES_LABEL: Record<PetSpecies, string> = {
   dog: '🐶 小狗',
@@ -22,6 +22,7 @@ const BIOME_LABEL: Record<BiomeType, string> = {
 
 export interface UIHooks {
   onStartGame: (mode: GameMode, resetWorld: boolean) => void;
+  onStartMultiplayer: (mode: GameMode, playerName: string) => void;
   onResume: () => void;
   onCraft: (recipeId: string) => void;
   onSelectHotbar: (index: number) => void;
@@ -31,11 +32,17 @@ export interface UIHooks {
   onRenamePet: (id: string, name: string) => void;
   onTogglePetSit: (id: string) => void;
   onTeleportPet: (id: string) => void;
+  onSendChat: (text: string) => void;
+  onCloseChat: () => void;
+  onTeleportToPlayer: (playerId: string) => void;
+  onResetSharedWorld: () => void;
   onCloseModal: () => void;
   onOpenInventory: () => void;
   onOpenPets: () => void;
+  onOpenPlayers: () => void;
   onOpenGuide: () => void;
   onOpenPause: () => void;
+  onToggleFullscreen: () => void;
 }
 
 export class GameUI {
@@ -66,16 +73,39 @@ export class GameUI {
   private petListEl!: HTMLElement;
   private guideModal!: HTMLElement;
   private pauseModal!: HTMLElement;
+  private pauseFsBtn!: HTMLButtonElement;
+
+  private playerNameInput!: HTMLInputElement;
+  private lanStatusBadge!: HTMLElement;
+  private lanUrlRow!: HTMLElement;
+  private lanUrlText!: HTMLElement;
+  private btnCopyLanUrl!: HTMLButtonElement;
+  private joinLanSurvivalBtn!: HTMLButtonElement;
+  private joinLanCreativeBtn!: HTMLButtonElement;
+  private mpBadgeEl!: HTMLButtonElement;
+  private chatBoxEl!: HTMLElement;
+  private chatMessagesEl!: HTMLElement;
+  private chatInputWrapEl!: HTMLElement;
+  private chatInputEl!: HTMLInputElement;
+  private playersModal!: HTMLElement;
+  private playersLanListEl!: HTMLElement;
+  private playerListEl!: HTMLElement;
+  private resetSharedWorldBtn!: HTMLButtonElement;
+  private resetSharedConfirmTimer: number | null = null;
+  private resetSharedPendingConfirm = false;
+  private primaryLanUrl = '';
 
   public joystickZoneEl!: HTMLElement;
   public joystickKnobEl!: HTMLElement;
+  public lookJoystickZoneEl!: HTMLElement;
+  public lookJoystickKnobEl!: HTMLElement;
   public touchMineBtn!: HTMLElement;
   public touchPlaceBtn!: HTMLElement;
   public touchJumpBtn!: HTMLElement;
   public touchDownBtn!: HTMLElement;
 
   private selectedSwapSlot: number | null = null;
-  public activeModal: 'none' | 'start' | 'inventory' | 'pets' | 'guide' | 'pause' = 'start';
+  public activeModal: 'none' | 'start' | 'inventory' | 'pets' | 'players' | 'guide' | 'pause' = 'start';
 
   constructor(
     root: HTMLElement,
@@ -107,10 +137,13 @@ export class GameUI {
 
       <div class="top-right-hud">
         <div class="status-pill" id="status-pill">☀️ 白天 · 🌿 青青草原</div>
+        <button class="mp-badge mp-only" id="mp-badge" type="button">🌐 联机在线 1 人</button>
         <div class="ocean-safe-badge" id="ocean-safe-badge">🛡️ 安全海洋区域 · 无任何怪物 · 畅游看鱼</div>
         <div class="touch-quick-bar">
           <button class="touch-pill-btn" id="touch-btn-inv">🎒 背包</button>
           <button class="touch-pill-btn" id="touch-btn-pets">🐾 宠物</button>
+          <button class="touch-pill-btn mp-only" id="touch-btn-players">🌐 联机</button>
+          <button class="touch-pill-btn mp-only" id="touch-btn-chat">💬</button>
           <button class="touch-pill-btn" id="touch-btn-mode">✨ 模式</button>
           <button class="touch-pill-btn" id="touch-btn-guide">📖</button>
           <button class="touch-pill-btn" id="touch-btn-pause">⏸️</button>
@@ -121,9 +154,29 @@ export class GameUI {
           <span><kbd>右键/F</kbd> 放置/领养</span>
           <span><kbd>E</kbd> 背包合成</span>
           <span><kbd>P</kbd> 宠物</span>
+          <span class="mp-only"><kbd>T</kbd> 聊天</span>
+          <span class="mp-only"><kbd>U</kbd> 联机</span>
           <span><kbd>H</kbd> 教程</span>
           <span><kbd>M</kbd> 切换模式</span>
+          <span><kbd>V</kbd>/<kbd>F11</kbd> 全屏</span>
           <span><kbd>ESC</kbd> 暂停</span>
+        </div>
+      </div>
+
+      <div class="chat-box mp-only" id="chat-box">
+        <div class="chat-messages" id="chat-messages"></div>
+        <div class="chat-input-wrap" id="chat-input-wrap">
+          <div class="chat-quick-row">
+            <button class="chat-quick-chip" data-quick-chat="👋 大家好" type="button">👋 大家好</button>
+            <button class="chat-quick-chip" data-quick-chat="🏗️ 一起建房子" type="button">🏗️ 一起建房子</button>
+            <button class="chat-quick-chip" data-quick-chat="🌊 去海里看鱼" type="button">🌊 去海里看鱼</button>
+            <button class="chat-quick-chip" data-quick-chat="🐾 看我的宠物" type="button">🐾 看我的宠物</button>
+          </div>
+          <div class="chat-input-row">
+            <input class="chat-input" id="chat-input" type="text" maxlength="120" placeholder="输入消息按 Enter 发送..." />
+            <button class="btn btn-green" id="btn-chat-send" type="button">发送</button>
+            <button class="btn btn-secondary" id="btn-chat-close" type="button">✕</button>
+          </div>
         </div>
       </div>
 
@@ -135,26 +188,31 @@ export class GameUI {
 
       <!-- Touch Controls (Mobile / Tablet) -->
       <div class="touch-controls" id="touch-controls">
-        <div class="joystick-zone" id="joystick-zone">
+        <div class="joystick-zone joystick-move" id="joystick-zone">
           <div class="joystick-knob" id="joystick-knob"></div>
         </div>
-        <div class="touch-actions">
-          <button class="touch-btn touch-btn-mine" id="touch-btn-mine">
-            <span class="t-icon">⛏️</span>
-            <span>挖掘</span>
-          </button>
-          <button class="touch-btn touch-btn-place" id="touch-btn-place">
-            <span class="t-icon">🧱</span>
-            <span>放置/领养</span>
-          </button>
-          <button class="touch-btn touch-btn-down" id="touch-btn-down">
-            <span class="t-icon">⬇️</span>
-            <span>下降</span>
-          </button>
-          <button class="touch-btn touch-btn-jump" id="touch-btn-jump">
-            <span class="t-icon">⬆️</span>
-            <span>跳跃</span>
-          </button>
+        <div class="right-touch-cluster">
+          <div class="joystick-zone joystick-look" id="look-joystick-zone">
+            <div class="joystick-knob" id="look-joystick-knob"></div>
+          </div>
+          <div class="touch-actions">
+            <button class="touch-btn touch-btn-mine" id="touch-btn-mine">
+              <span class="t-icon">⛏️</span>
+              <span>挖掘</span>
+            </button>
+            <button class="touch-btn touch-btn-place" id="touch-btn-place">
+              <span class="t-icon">🧱</span>
+              <span>放置/领养</span>
+            </button>
+            <button class="touch-btn touch-btn-jump" id="touch-btn-jump">
+              <span class="t-icon">⬆️</span>
+              <span>跳跃</span>
+            </button>
+            <button class="touch-btn touch-btn-down" id="touch-btn-down">
+              <span class="t-icon">⬇️</span>
+              <span>下降</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -177,11 +235,34 @@ export class GameUI {
               <p>用万能宠物零食喂食小狗、小猫、小狐狸、小兔子即可领养，支持改名、跟随、坐下与护主！</p>
             </div>
           </div>
-          <div class="start-actions">
-            <button class="btn btn-green" id="btn-start-survival">🌲 开始生存模式</button>
-            <button class="btn" id="btn-start-creative">✨ 开始创造模式（可飞行）</button>
-            <button class="btn btn-secondary" id="btn-reset-world">🔄 新建全新世界</button>
+          <div class="lan-panel">
+            <div class="lan-panel-header">
+              <span class="lan-panel-title">🌐 局域网多人联机（同一个共享世界）</span>
+              <span class="lan-status-badge" id="lan-status-badge">⏳ 检测服务器中...</span>
+            </div>
+            <div class="lan-name-row">
+              <label for="player-name-input">你的昵称：</label>
+              <input class="lan-name-input" id="player-name-input" type="text" maxlength="12" placeholder="输入游戏昵称" />
+            </div>
+            <div class="lan-url-row" id="lan-url-row" style="display:none;">
+              <span class="lan-url-label">同 Wi-Fi 设备打开：</span>
+              <span class="lan-url-pill" id="lan-url-text"></span>
+              <button class="btn btn-secondary btn-copy-url" id="btn-copy-lan-url" type="button">复制地址</button>
+            </div>
+            <div class="lan-actions">
+              <button class="btn btn-green" id="btn-join-lan-survival" type="button">🌐 加入局域网世界 · 生存</button>
+              <button class="btn" id="btn-join-lan-creative" type="button">✨ 加入局域网世界 · 创造</button>
+            </div>
           </div>
+
+          <div class="start-divider"><span>或者单人离线游玩</span></div>
+
+          <div class="start-actions">
+            <button class="btn btn-secondary" id="btn-start-survival">🌲 单人生存</button>
+            <button class="btn btn-secondary" id="btn-start-creative">✨ 单人创造</button>
+            <button class="btn btn-secondary" id="btn-reset-world">🔄 重置单人世界</button>
+          </div>
+          <div class="start-tip desktop-fs-only">💡 点击开始将自动进入浏览器全屏沉浸模式，随时可按 V 或 F11 切换全屏</div>
         </div>
       </div>
 
@@ -219,6 +300,25 @@ export class GameUI {
         </div>
       </div>
 
+      <!-- LAN Players Modal -->
+      <div class="modal-backdrop" id="players-modal">
+        <div class="modal-box">
+          <div class="modal-header">
+            <div class="modal-title">🌐 局域网联机房间</div>
+            <button class="btn btn-secondary" data-close-modal>关闭 (U / ESC)</button>
+          </div>
+          <div class="players-room-info">
+            <div style="font-size:13px;color:#cbd5e1;margin-bottom:6px;">📱 让同一 Wi-Fi 下的 Mac / iPad / 手机浏览器打开以下地址即可加入同一个世界：</div>
+            <div class="players-lan-list" id="players-lan-list"></div>
+          </div>
+          <div style="font-size:13px;color:#94a3b8;margin:12px 0 8px;">当前在线玩家（点击可传送到队友身边）：</div>
+          <div class="player-list" id="player-list"></div>
+          <div class="players-footer">
+            <button class="btn btn-danger" id="btn-reset-shared-world" type="button">🔄 重置共享多人世界</button>
+          </div>
+        </div>
+      </div>
+
       <!-- Help Guide Modal -->
       <div class="modal-backdrop" id="guide-modal">
         <div class="modal-box">
@@ -235,7 +335,14 @@ export class GameUI {
               <div class="guide-item"><b>鼠标右键 或 F 键</b>：放置方块 / 喂食领养宠物 / 吃食物（Mac 触控板强烈推荐按 F！）</div>
               <div class="guide-item"><b>数字键 1 ~ 9 或滚轮</b>：切换快捷栏物品</div>
               <div class="guide-item"><b>E / P / H / M</b>：背包合成 / 宠物管理 / 教程指南 / 切换生存与创造模式</div>
+              <div class="guide-item"><b>V / F11 / Option+Enter</b>：进入或退出浏览器全屏模式</div>
             </div>
+          </div>
+          <div class="guide-section">
+            <h4>🌐 局域网多人联机</h4>
+            <p style="font-size:13px;color:#cbd5e1;line-height:1.6;">
+              只要多台设备连接同一个 Wi-Fi，用浏览器打开主机显示的局域网地址并选择「加入局域网世界」，就能进入同一个共享方块世界一起建造与探索！按 <b>T</b> 发送聊天消息，按 <b>U</b> 查看在线队友并一键传送到 TA 身边。你领养的小宠物也会同步展示给小伙伴们看哦。
+            </p>
           </div>
           <div class="guide-section">
             <h4>🌊 安全海洋特色</h4>
@@ -258,6 +365,8 @@ export class GameUI {
           <div class="modal-title" style="margin-bottom:14px;">⏸️ 游戏已暂停</div>
           <div style="display:flex;flex-direction:column;gap:10px;">
             <button class="btn btn-green" id="btn-resume">▶️ 继续游戏</button>
+            <button class="btn mp-only" id="btn-open-players-pause">🌐 联机玩家与房间信息</button>
+            <button class="btn desktop-fs-only" id="btn-toggle-fullscreen">🖥️ 进入全屏</button>
             <button class="btn" id="btn-toggle-mode">🔄 切换 生存 / 创造模式</button>
             <button class="btn btn-secondary" id="btn-save-game">💾 立即保存世界与宠物</button>
             <button class="btn btn-secondary" id="btn-open-guide-pause">📖 查看新手教程</button>
@@ -287,9 +396,29 @@ export class GameUI {
     this.petListEl = this.root.querySelector('#pet-list')!;
     this.guideModal = this.root.querySelector('#guide-modal')!;
     this.pauseModal = this.root.querySelector('#pause-modal')!;
+    this.pauseFsBtn = this.root.querySelector('#btn-toggle-fullscreen') as HTMLButtonElement;
+
+    this.playerNameInput = this.root.querySelector('#player-name-input') as HTMLInputElement;
+    this.lanStatusBadge = this.root.querySelector('#lan-status-badge')!;
+    this.lanUrlRow = this.root.querySelector('#lan-url-row')!;
+    this.lanUrlText = this.root.querySelector('#lan-url-text')!;
+    this.btnCopyLanUrl = this.root.querySelector('#btn-copy-lan-url') as HTMLButtonElement;
+    this.joinLanSurvivalBtn = this.root.querySelector('#btn-join-lan-survival') as HTMLButtonElement;
+    this.joinLanCreativeBtn = this.root.querySelector('#btn-join-lan-creative') as HTMLButtonElement;
+    this.mpBadgeEl = this.root.querySelector('#mp-badge') as HTMLButtonElement;
+    this.chatBoxEl = this.root.querySelector('#chat-box')!;
+    this.chatMessagesEl = this.root.querySelector('#chat-messages')!;
+    this.chatInputWrapEl = this.root.querySelector('#chat-input-wrap')!;
+    this.chatInputEl = this.root.querySelector('#chat-input') as HTMLInputElement;
+    this.playersModal = this.root.querySelector('#players-modal')!;
+    this.playersLanListEl = this.root.querySelector('#players-lan-list')!;
+    this.playerListEl = this.root.querySelector('#player-list')!;
+    this.resetSharedWorldBtn = this.root.querySelector('#btn-reset-shared-world') as HTMLButtonElement;
 
     this.joystickZoneEl = this.root.querySelector('#joystick-zone')!;
     this.joystickKnobEl = this.root.querySelector('#joystick-knob')!;
+    this.lookJoystickZoneEl = this.root.querySelector('#look-joystick-zone')!;
+    this.lookJoystickKnobEl = this.root.querySelector('#look-joystick-knob')!;
     this.touchMineBtn = this.root.querySelector('#touch-btn-mine')!;
     this.touchPlaceBtn = this.root.querySelector('#touch-btn-place')!;
     this.touchJumpBtn = this.root.querySelector('#touch-btn-jump')!;
@@ -297,11 +426,97 @@ export class GameUI {
 
     this.root.querySelector('#touch-btn-inv')!.addEventListener('click', () => this.hooks.onOpenInventory());
     this.root.querySelector('#touch-btn-pets')!.addEventListener('click', () => this.hooks.onOpenPets());
+    this.root.querySelector('#touch-btn-players')!.addEventListener('click', () => this.hooks.onOpenPlayers());
+    this.root.querySelector('#touch-btn-chat')!.addEventListener('click', () => {
+      if (this.isChatOpen()) {
+        this.closeChatInput();
+        this.hooks.onCloseChat();
+      } else {
+        this.openChatInput();
+      }
+    });
     this.root.querySelector('#touch-btn-mode')!.addEventListener('click', () => this.hooks.onToggleMode());
     this.root.querySelector('#touch-btn-guide')!.addEventListener('click', () => this.hooks.onOpenGuide());
     this.root.querySelector('#touch-btn-pause')!.addEventListener('click', () => this.hooks.onOpenPause());
+    this.mpBadgeEl.addEventListener('click', () => this.hooks.onOpenPlayers());
+
+    this.btnCopyLanUrl.addEventListener('click', () => {
+      if (this.primaryLanUrl) {
+        void this.copyText(this.primaryLanUrl);
+      }
+    });
+
+    const submitChat = () => {
+      const text = this.chatInputEl.value.trim();
+      if (text) {
+        this.hooks.onSendChat(text);
+        this.chatInputEl.value = '';
+      }
+      this.closeChatInput();
+      this.hooks.onCloseChat();
+    };
+
+    this.root.querySelector('#btn-chat-send')!.addEventListener('click', submitChat);
+    this.root.querySelector('#btn-chat-close')!.addEventListener('click', () => {
+      this.closeChatInput();
+      this.hooks.onCloseChat();
+    });
+    this.chatInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitChat();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this.closeChatInput();
+        this.hooks.onCloseChat();
+      }
+    });
+    this.root.querySelectorAll('[data-quick-chat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const text = (btn as HTMLElement).dataset.quickChat || '';
+        if (text) this.hooks.onSendChat(text);
+        this.closeChatInput();
+        this.hooks.onCloseChat();
+      });
+    });
+
+    this.resetSharedWorldBtn.addEventListener('click', () => {
+      if (!this.resetSharedPendingConfirm) {
+        this.resetSharedPendingConfirm = true;
+        this.resetSharedWorldBtn.textContent = '⚠️ 确认清空所有人的建筑？再次点击确认';
+        if (this.resetSharedConfirmTimer !== null) clearTimeout(this.resetSharedConfirmTimer);
+        this.resetSharedConfirmTimer = window.setTimeout(() => {
+          this.resetSharedPendingConfirm = false;
+          this.resetSharedWorldBtn.textContent = '🔄 重置共享多人世界';
+          this.resetSharedConfirmTimer = null;
+        }, 4000);
+        return;
+      }
+      this.resetSharedPendingConfirm = false;
+      if (this.resetSharedConfirmTimer !== null) {
+        clearTimeout(this.resetSharedConfirmTimer);
+        this.resetSharedConfirmTimer = null;
+      }
+      this.resetSharedWorldBtn.textContent = '🔄 重置共享多人世界';
+      this.hooks.onResetSharedWorld();
+    });
+
+    this.pauseFsBtn.addEventListener('click', () => {
+      this.hooks.onToggleFullscreen();
+    });
 
     // Event bindings
+    this.joinLanSurvivalBtn.addEventListener('click', () => {
+      this.startScreen.style.display = 'none';
+      this.activeModal = 'none';
+      this.hooks.onStartMultiplayer('survival', this.getPlayerName());
+    });
+    this.joinLanCreativeBtn.addEventListener('click', () => {
+      this.startScreen.style.display = 'none';
+      this.activeModal = 'none';
+      this.hooks.onStartMultiplayer('creative', this.getPlayerName());
+    });
+
     this.root.querySelector('#btn-start-survival')!.addEventListener('click', () => {
       this.startScreen.style.display = 'none';
       this.activeModal = 'none';
@@ -332,6 +547,9 @@ export class GameUI {
     });
     this.root.querySelector('#btn-open-guide-pause')!.addEventListener('click', () => {
       this.openModal('guide');
+    });
+    this.root.querySelector('#btn-open-players-pause')!.addEventListener('click', () => {
+      this.hooks.onOpenPlayers();
     });
 
     this.root.querySelectorAll('[data-close-modal]').forEach((btn) => {
@@ -571,11 +789,12 @@ export class GameUI {
     }, 3200);
   }
 
-  public openModal(which: 'inventory' | 'pets' | 'guide' | 'pause') {
+  public openModal(which: 'inventory' | 'pets' | 'players' | 'guide' | 'pause') {
     this.closeAllModals();
     this.activeModal = which;
     if (which === 'inventory') this.invModal.classList.add('open');
     if (which === 'pets') this.petModal.classList.add('open');
+    if (which === 'players') this.playersModal.classList.add('open');
     if (which === 'guide') this.guideModal.classList.add('open');
     if (which === 'pause') this.pauseModal.classList.add('open');
   }
@@ -584,9 +803,195 @@ export class GameUI {
     this.touchDownBtn.classList.toggle('visible', flying);
   }
 
+  public setFullscreenState(isFullscreen: boolean) {
+    this.pauseFsBtn.textContent = isFullscreen ? '🗗 退出全屏' : '🖥️ 进入全屏';
+  }
+
+  public setInitialPlayerName(name: string) {
+    this.playerNameInput.value = name;
+  }
+
+  public getPlayerName(): string {
+    return this.playerNameInput.value.trim().slice(0, 12) || '冒险家';
+  }
+
+  public setMultiplayerUI(enabled: boolean) {
+    document.body.classList.toggle('is-multiplayer', enabled);
+    if (!enabled) {
+      this.closeChatInput();
+    }
+  }
+
+  public updateStartServerInfo(info: ServerInfo | null) {
+    if (!info) {
+      this.lanStatusBadge.textContent = '⚪ 未检测到联机服务（可使用单人模式）';
+      this.lanStatusBadge.classList.remove('online');
+      this.lanUrlRow.style.display = 'none';
+      this.joinLanSurvivalBtn.disabled = true;
+      this.joinLanCreativeBtn.disabled = true;
+      return;
+    }
+
+    this.lanStatusBadge.textContent = `🟢 联机服务器在线 · 当前 ${info.playerCount} 人`;
+    this.lanStatusBadge.classList.add('online');
+    this.joinLanSurvivalBtn.disabled = false;
+    this.joinLanCreativeBtn.disabled = false;
+
+    const preferredUrl = info.lanUrls[0] || window.location.origin;
+    this.primaryLanUrl = preferredUrl;
+    this.lanUrlText.textContent = preferredUrl;
+    this.lanUrlRow.style.display = 'flex';
+  }
+
+  public updateMultiplayerBadge(connected: boolean, playerCount: number) {
+    if (connected) {
+      this.mpBadgeEl.textContent = `🌐 联机在线 ${playerCount} 人`;
+      this.mpBadgeEl.classList.remove('disconnected');
+    } else {
+      this.mpBadgeEl.textContent = '🔴 正在重连服务器...';
+      this.mpBadgeEl.classList.add('disconnected');
+    }
+  }
+
+  public addChatMessage(msg: ChatMessage | { system: true; text: string }) {
+    const row = document.createElement('div');
+    row.className = 'chat-msg';
+    if ('system' in msg) {
+      row.classList.add('system');
+      row.textContent = msg.text;
+    } else {
+      const nameSpan = document.createElement('span');
+      nameSpan.className = 'chat-author';
+      nameSpan.style.color = msg.color;
+      nameSpan.textContent = `${msg.name}: `;
+      const textSpan = document.createElement('span');
+      textSpan.textContent = msg.text;
+      row.append(nameSpan, textSpan);
+    }
+    this.chatMessagesEl.appendChild(row);
+    while (this.chatMessagesEl.children.length > 30) {
+      this.chatMessagesEl.firstChild?.remove();
+    }
+    this.chatMessagesEl.scrollTop = this.chatMessagesEl.scrollHeight;
+  }
+
+  public openChatInput() {
+    this.chatBoxEl.classList.add('input-open');
+    this.chatInputWrapEl.style.display = 'block';
+    setTimeout(() => this.chatInputEl.focus(), 10);
+  }
+
+  public closeChatInput() {
+    this.chatBoxEl.classList.remove('input-open');
+    this.chatInputWrapEl.style.display = 'none';
+    this.chatInputEl.blur();
+  }
+
+  public isChatOpen(): boolean {
+    return this.chatBoxEl.classList.contains('input-open');
+  }
+
+  public renderPlayersModal(
+    lanUrls: string[],
+    localPlayer: { name: string; color: string; mode: GameMode; x: number; y: number; z: number },
+    remotePlayers: RemotePlayerData[]
+  ) {
+    this.playersLanListEl.innerHTML = '';
+    const urls = lanUrls.length > 0 ? lanUrls : [window.location.origin];
+    for (const url of urls) {
+      const chip = document.createElement('div');
+      chip.className = 'players-lan-item';
+      const span = document.createElement('span');
+      span.className = 'lan-url-pill';
+      span.textContent = url;
+      const btn = document.createElement('button');
+      btn.className = 'btn btn-secondary';
+      btn.type = 'button';
+      btn.textContent = '复制';
+      btn.addEventListener('click', () => {
+        void this.copyText(url);
+      });
+      chip.append(span, btn);
+      this.playersLanListEl.appendChild(chip);
+    }
+
+    this.playerListEl.innerHTML = '';
+
+    const makeCard = (
+      p: { name: string; color: string; mode: GameMode; x: number; y: number; z: number },
+      isSelf: boolean,
+      id?: string
+    ) => {
+      const card = document.createElement('div');
+      card.className = 'player-card';
+      const top = document.createElement('div');
+      top.className = 'player-card-top';
+
+      const nameWrap = document.createElement('div');
+      nameWrap.className = 'player-name-wrap';
+      const dot = document.createElement('span');
+      dot.className = 'player-dot';
+      dot.style.background = p.color;
+      const nameEl = document.createElement('strong');
+      nameEl.textContent = isSelf ? `${p.name}（你自己）` : p.name;
+      nameWrap.append(dot, nameEl);
+
+      const modeTag = document.createElement('span');
+      modeTag.className = 'player-mode-tag';
+      modeTag.textContent = p.mode === 'creative' ? '✨ 创造' : '🌲 生存';
+      top.append(nameWrap, modeTag);
+
+      const coords = document.createElement('div');
+      coords.className = 'player-coords';
+      coords.textContent = `坐标: (${Math.floor(p.x)}, ${Math.floor(p.y)}, ${Math.floor(p.z)})`;
+      card.append(top, coords);
+
+      if (!isSelf && id) {
+        const tpBtn = document.createElement('button');
+        tpBtn.className = 'btn btn-green';
+        tpBtn.type = 'button';
+        tpBtn.textContent = '🚀 传送到TA身边';
+        tpBtn.addEventListener('click', () => this.hooks.onTeleportToPlayer(id));
+        card.appendChild(tpBtn);
+      }
+      return card;
+    };
+
+    this.playerListEl.appendChild(makeCard(localPlayer, true));
+    for (const rp of remotePlayers) {
+      this.playerListEl.appendChild(makeCard(rp, false, rp.id));
+    }
+  }
+
+  private async copyText(text: string) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        this.showToast(`📋 已复制联机地址：${text}`);
+        return;
+      }
+    } catch {
+      // fall through to textarea fallback
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      this.showToast(`📋 已复制联机地址：${text}`);
+    } catch {
+      this.showToast(`🌐 请手动复制地址：${text}`);
+    }
+  }
+
   public closeAllModals() {
     this.invModal.classList.remove('open');
     this.petModal.classList.remove('open');
+    this.playersModal.classList.remove('open');
     this.guideModal.classList.remove('open');
     this.pauseModal.classList.remove('open');
     this.selectedSwapSlot = null;
