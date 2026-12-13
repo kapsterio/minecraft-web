@@ -343,11 +343,11 @@ export class VoxelWorld {
     return chunk.blocks[this.getIndex(lx, y, lz)] as BlockType;
   }
 
-  public setBlock(wx: number, wy: number, wz: number, block: BlockType, recordDiff = true) {
+  public setBlock(wx: number, wy: number, wz: number, block: BlockType, recordDiff = true): boolean {
     const x = Math.floor(wx);
     const y = Math.floor(wy);
     const z = Math.floor(wz);
-    if (y < 1 || y >= WORLD_HEIGHT - 1) return;
+    if (y < 1 || y >= WORLD_HEIGHT - 1) return false;
     const cx = Math.floor(x / CHUNK_SIZE);
     const cz = Math.floor(z / CHUNK_SIZE);
     const chunk = this.ensureChunk(cx, cz);
@@ -365,6 +365,7 @@ export class VoxelWorld {
     if (lx === CHUNK_SIZE - 1) this.markDirty(cx + 1, cz);
     if (lz === 0) this.markDirty(cx, cz - 1);
     if (lz === CHUNK_SIZE - 1) this.markDirty(cx, cz + 1);
+    return true;
   }
 
   private markDirty(cx: number, cz: number) {
@@ -686,7 +687,47 @@ export class VoxelWorld {
   public loadDiffs(diffs: Record<string, number>) {
     this.modifiedBlocks.clear();
     for (const [k, v] of Object.entries(diffs)) {
-      this.modifiedBlocks.set(k, v as BlockType);
+      const parts = k.split(',');
+      if (parts.length !== 3) continue;
+      const x = Number(parts[0]);
+      const y = Number(parts[1]);
+      const z = Number(parts[2]);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z)) continue;
+      if (y < 1 || y >= WORLD_HEIGHT - 1) continue;
+
+      const bt = v as BlockType;
+      this.modifiedBlocks.set(k, bt);
+
+      const cx = Math.floor(x / CHUNK_SIZE);
+      const cz = Math.floor(z / CHUNK_SIZE);
+      const chunk = this.chunks.get(chunkKey(cx, cz));
+      if (chunk) {
+        const lx = ((x % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+        const lz = ((z % CHUNK_SIZE) + CHUNK_SIZE) % CHUNK_SIZE;
+        chunk.blocks[this.getIndex(lx, y, lz)] = bt;
+        chunk.dirty = true;
+        if (lx === 0) this.markDirty(cx - 1, cz);
+        if (lx === CHUNK_SIZE - 1) this.markDirty(cx + 1, cz);
+        if (lz === 0) this.markDirty(cx, cz - 1);
+        if (lz === CHUNK_SIZE - 1) this.markDirty(cx, cz + 1);
+      }
     }
+  }
+
+  public resetWorld() {
+    this.modifiedBlocks.clear();
+    for (const chunk of this.chunks.values()) {
+      if (chunk.solidMesh) {
+        this.group.remove(chunk.solidMesh);
+        chunk.solidMesh.geometry.dispose();
+        chunk.solidMesh = null;
+      }
+      if (chunk.waterMesh) {
+        this.group.remove(chunk.waterMesh);
+        chunk.waterMesh.geometry.dispose();
+        chunk.waterMesh = null;
+      }
+    }
+    this.chunks.clear();
   }
 }

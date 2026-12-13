@@ -63,10 +63,33 @@ interface LandMob {
   hp: number;
   maxHp: number;
   hurtTimer: number;
+  isHurtFlashing: boolean;
   attackCooldown: number;
   wanderTimer: number;
   wanderDir: THREE.Vector2;
   animTime: number;
+}
+
+function disposeObject3D(obj: THREE.Object3D) {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.geometry.dispose();
+      if (Array.isArray(child.material)) {
+        child.material.forEach((m) => m.dispose());
+      } else {
+        child.material.dispose();
+      }
+    }
+  });
+}
+
+function setMeshHurtTint(root: THREE.Group, hurt: boolean) {
+  const hex = hurt ? 0x991111 : 0x000000;
+  root.traverse((child) => {
+    if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshLambertMaterial) {
+      child.material.emissive.setHex(hex);
+    }
+  });
 }
 
 function makeBox(w: number, h: number, d: number, color: string | number): THREE.Mesh {
@@ -394,6 +417,36 @@ export class EntityManager {
     this.world = world;
   }
 
+  public resetAndRespawn(spawnX: number, spawnZ: number) {
+    for (const p of this.pets) {
+      this.group.remove(p.mesh);
+      disposeObject3D(p.mesh);
+    }
+    this.pets = [];
+
+    for (const sc of this.seaCreatures) {
+      this.group.remove(sc.mesh);
+      disposeObject3D(sc.mesh);
+    }
+    this.seaCreatures = [];
+
+    for (const mob of this.landMobs) {
+      this.group.remove(mob.mesh);
+      disposeObject3D(mob.mesh);
+    }
+    this.landMobs = [];
+
+    for (const pt of this.particles) {
+      this.group.remove(pt.mesh);
+      disposeObject3D(pt.mesh);
+    }
+    this.particles = [];
+
+    this.idCounter = 1;
+    this.nightSpawnTimer = 0;
+    this.spawnInitialEntities(spawnX, spawnZ);
+  }
+
   public spawnInitialEntities(spawnX: number, spawnZ: number) {
     // Spawn adorable wild pets right near spawn so player can immediately see & adopt them!
     const initialPets: { species: PetSpecies; dx: number; dz: number }[] = [
@@ -512,6 +565,7 @@ export class EntityManager {
       hp: kind === 'zombie' ? 14 : 8,
       maxHp: kind === 'zombie' ? 14 : 8,
       hurtTimer: 0,
+      isHurtFlashing: false,
       attackCooldown: 0,
       wanderTimer: 2,
       wanderDir: new THREE.Vector2(1, 0),
@@ -611,6 +665,7 @@ export class EntityManager {
         this.spawnParticles(mob.pos.clone().add(new THREE.Vector3(0, 1, 0)), '#ef4444', 6, false);
         if (mob.hp <= 0) {
           this.group.remove(mob.mesh);
+          disposeObject3D(mob.mesh);
           this.landMobs.splice(i, 1);
         }
         return true;
@@ -655,8 +710,26 @@ export class EntityManager {
     if (p) {
       const tx = playerPos.x + (Math.random() - 0.5) * 2.5;
       const tz = playerPos.z + (Math.random() - 0.5) * 2.5;
-      const ty = this.world.getSurfaceY(tx, tz);
-      p.pos.set(tx, Math.max(ty, playerPos.y), tz);
+      let targetY: number | null = null;
+      const basePlayerY = Math.floor(playerPos.y);
+      for (let dy = -2; dy <= 2; dy++) {
+        const y = basePlayerY + dy;
+        if (
+          y >= 2 &&
+          this.world.isSolid(tx, y - 1, tz) &&
+          !this.world.isSolid(tx, y, tz) &&
+          !this.world.isSolid(tx, y + 1, tz) &&
+          !this.world.isWater(tx, y, tz)
+        ) {
+          targetY = y;
+          break;
+        }
+      }
+      if (targetY === null) {
+        targetY = this.world.getSurfaceY(tx, tz);
+      }
+      p.pos.set(tx, targetY, tz);
+      p.vel.set(0, 0, 0);
       p.sitting = false;
       this.spawnParticles(p.pos.clone().add(new THREE.Vector3(0, 0.6, 0)), '#38bdf8', 10, true);
       sound.playPetHappy(p.species);
@@ -742,8 +815,11 @@ export class EntityManager {
       }
 
       pet.pos.y += pet.vel.y * dt;
-      if (this.world.isSolid(pet.pos.x, pet.pos.y, pet.pos.z)) {
+      if (pet.vel.y <= 0 && this.world.isSolid(pet.pos.x, pet.pos.y, pet.pos.z)) {
         pet.pos.y = Math.floor(pet.pos.y) + 1;
+        pet.vel.y = 0;
+      } else if (pet.vel.y > 0 && this.world.isSolid(pet.pos.x, pet.pos.y + 0.8, pet.pos.z)) {
+        pet.pos.y = Math.floor(pet.pos.y + 0.8) - 0.85;
         pet.vel.y = 0;
       }
       if (pet.pos.y < 1) {
@@ -807,7 +883,8 @@ export class EntityManager {
           biome !== 'ocean' &&
           biome !== 'beach' &&
           sy > SEA_LEVEL + 2 &&
-          !this.world.isWater(sx, sy, sz)
+          !this.world.isWater(sx, sy, sz) &&
+          !this.world.isWater(sx, sy - 1, sz)
         ) {
           this.spawnLandMob('zombie', sx, sy, sz);
         }
@@ -817,6 +894,7 @@ export class EntityManager {
       for (let i = this.landMobs.length - 1; i >= 0; i--) {
         if (this.landMobs[i].kind === 'zombie') {
           this.group.remove(this.landMobs[i].mesh);
+          disposeObject3D(this.landMobs[i].mesh);
           this.landMobs.splice(i, 1);
         }
       }
@@ -826,14 +904,25 @@ export class EntityManager {
     for (let i = this.landMobs.length - 1; i >= 0; i--) {
       const mob = this.landMobs[i];
       mob.animTime += dt;
-      if (mob.hurtTimer > 0) mob.hurtTimer -= dt;
+      if (mob.hurtTimer > 0) {
+        mob.hurtTimer -= dt;
+        if (!mob.isHurtFlashing) {
+          mob.isHurtFlashing = true;
+          setMeshHurtTint(mob.mesh, true);
+        }
+      } else if (mob.isHurtFlashing) {
+        mob.isHurtFlashing = false;
+        setMeshHurtTint(mob.mesh, false);
+      }
       if (mob.attackCooldown > 0) mob.attackCooldown -= dt;
 
       let moveX = 0;
       let moveZ = 0;
 
       if (mob.kind === 'zombie' && mode === 'survival') {
-        const playerInWater = this.world.isWater(playerPos.x, playerPos.y, playerPos.z);
+        const playerInWater =
+          this.world.isWater(playerPos.x, playerPos.y, playerPos.z) ||
+          this.world.isWater(playerPos.x, playerPos.y + 0.5, playerPos.z);
         const dx = playerPos.x - mob.pos.x;
         const dz = playerPos.z - mob.pos.z;
         const dist = Math.hypot(dx, dz);
@@ -877,10 +966,14 @@ export class EntityManager {
       mob.vel.z *= 0.85;
       mob.vel.y -= 20 * dt;
 
+      const nextBiome = mob.kind === 'zombie' ? this.world.getBiomeAt(nextX, nextZ) : 'plains';
       const blockedByWater =
         mob.kind === 'zombie' &&
         (this.world.isWater(nextX, mob.pos.y, nextZ) ||
-          this.world.getBiomeAt(nextX, nextZ) === 'ocean');
+          this.world.isWater(nextX, mob.pos.y - 1, nextZ) ||
+          this.world.isWater(nextX, SEA_LEVEL, nextZ) ||
+          nextBiome === 'ocean' ||
+          nextBiome === 'beach');
 
       if (!blockedByWater) {
         if (!this.world.isSolid(nextX, mob.pos.y + 0.3, mob.pos.z)) {

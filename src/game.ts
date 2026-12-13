@@ -49,6 +49,10 @@ export class MinecraftGame {
   // Input state
   private keys = new Set<string>();
   private isLocked = false;
+  private pointerLookFallback = false;
+  private fallbackDragLook = false;
+  private fallbackDragDist = 0;
+  private fallbackLastPos = { x: 0, y: 0 };
   private isTouchDevice = false;
   private leftMouseDown = false;
   private miningTargetKey: string | null = null;
@@ -141,34 +145,47 @@ export class MinecraftGame {
         this.ui.showToast('💾 世界与宠物已保存到本地！');
       },
       onRenamePet: (id, name) => {
-        this.entities.renamePet(id, name);
-        this.ui.showToast(`🐾 已给宠物改名为「${name}」`);
+        const trimmed = name.trim().slice(0, 12);
+        if (!trimmed) {
+          this.ui.renderPets(this.entities.getAdoptedPets());
+          this.ui.showToast('⚠️ 宠物名字不能为空哦！');
+          return;
+        }
+        this.entities.renamePet(id, trimmed);
+        this.saveGame();
+        this.ui.showToast(`🐾 已给宠物改名为「${trimmed}」`);
       },
       onTogglePetSit: (id) => {
         this.entities.togglePetSit(id);
+        this.saveGame();
         this.ui.renderPets(this.entities.getAdoptedPets());
       },
       onTeleportPet: (id) => {
         this.entities.teleportPetTo(id, this.playerPos);
+        this.saveGame();
         this.ui.renderPets(this.entities.getAdoptedPets());
         this.ui.showToast('✨ 小宠物已传送到你身边！');
       },
       onCloseModal: () => this.requestLock(),
       onOpenInventory: () => {
+        this.clearInputState();
         if (!this.isTouchDevice) document.exitPointerLock?.();
         this.ui.openModal('inventory');
         this.ui.renderInventoryAndCrafting(this.hasCraftingTableAvailable());
       },
       onOpenPets: () => {
+        this.clearInputState();
         if (!this.isTouchDevice) document.exitPointerLock?.();
         this.ui.openModal('pets');
         this.ui.renderPets(this.entities.getAdoptedPets());
       },
       onOpenGuide: () => {
+        this.clearInputState();
         if (!this.isTouchDevice) document.exitPointerLock?.();
         this.ui.openModal('guide');
       },
       onOpenPause: () => {
+        this.clearInputState();
         if (!this.isTouchDevice) document.exitPointerLock?.();
         this.ui.openModal('pause');
       },
@@ -198,15 +215,33 @@ export class MinecraftGame {
 
   private startGame(mode: GameMode, resetWorld: boolean) {
     this.mode = mode;
+    this.clearInputState();
     if (resetWorld) {
       localStorage.removeItem(SAVE_KEY);
       this.inventory.giveStarterKit();
       this.tutorial.load([]);
+      this.hp = 10;
+      this.hunger = 10;
+      this.oxygen = 10;
+      this.isFlying = false;
+      this.moveAccum = 0;
+      this.stepAccum = 0;
+      this.wasInWater = false;
+      this.ui.setFlyingTouchVisible(false);
+      this.world.resetWorld();
+      this.world.updateChunksAround(0, 0, 4);
+      this.world.rebuildAllDirtyImmediate();
       const sy = this.world.getSurfaceY(0.5, 0.5);
       this.playerPos.set(0.5, sy + 0.2, 0.5);
+      this.playerVel.set(0, 0, 0);
+      this.entities.resetAndRespawn(0.5, 0.5);
       this.ui.showToast('✨ 已创建全新世界！');
     } else {
       this.loadGame();
+      if (this.mode === 'survival') {
+        this.isFlying = false;
+        this.ui.setFlyingTouchVisible(false);
+      }
     }
     this.started = true;
     this.ui.renderHotbar();
@@ -214,14 +249,46 @@ export class MinecraftGame {
     this.requestLock();
   }
 
+  private clearInputState() {
+    this.keys.clear();
+    this.leftMouseDown = false;
+    this.fallbackDragLook = false;
+    this.fallbackDragDist = 0;
+    this.miningProgress = 0;
+    this.miningTargetKey = null;
+    this.ui.setMiningProgress(0);
+    this.touchJumping = false;
+    this.touchDescending = false;
+    this.joyTouchId = null;
+    this.joyVec.x = 0;
+    this.joyVec.y = 0;
+    this.ui.joystickKnobEl.style.transform = 'translate(0px, 0px)';
+  }
+
   private isPlayingActive(): boolean {
-    return this.started && this.ui.activeModal === 'none' && (this.isTouchDevice || this.isLocked);
+    return this.started && this.ui.activeModal === 'none' && (this.isTouchDevice || this.isLocked || this.pointerLookFallback);
   }
 
   private requestLock() {
     if (this.ui.activeModal !== 'none') return;
     if (this.isTouchDevice) return;
-    this.renderer.domElement.requestPointerLock?.();
+    try {
+      const maybePromise = this.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          this.pointerLookFallback = true;
+        });
+      } else if (!this.renderer.domElement.requestPointerLock) {
+        this.pointerLookFallback = true;
+      }
+      setTimeout(() => {
+        if (!this.isLocked && this.ui.activeModal === 'none' && !this.isTouchDevice) {
+          this.pointerLookFallback = true;
+        }
+      }, 120);
+    } catch {
+      this.pointerLookFallback = true;
+    }
   }
 
   private toggleMode() {
@@ -255,12 +322,17 @@ export class MinecraftGame {
     const recipe = RECIPES.find((r) => r.id === recipeId);
     if (!recipe) return;
     const hasTable = this.hasCraftingTableAvailable();
+    const canCraft = this.inventory.canCraft(recipe, hasTable);
+    if (!canCraft) return;
     if (this.inventory.craft(recipe, hasTable)) {
       sound.playCraft();
       this.tutorial.complete('craft');
       this.ui.renderHotbar();
       this.ui.renderInventoryAndCrafting(this.hasCraftingTableAvailable());
+      this.saveGame();
       this.ui.showToast(`🛠️ 成功合成：${recipe.name}`);
+    } else {
+      this.ui.showToast('🎒 背包已满，请先清理空位再合成！');
     }
   }
 
@@ -271,11 +343,27 @@ export class MinecraftGame {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
+    window.addEventListener('blur', () => {
+      this.clearInputState();
+    });
+
+    const saveOnLeave = () => {
+      if (this.started) this.saveGame();
+    };
+    window.addEventListener('beforeunload', saveOnLeave);
+    window.addEventListener('pagehide', saveOnLeave);
+
+    document.addEventListener('pointerlockerror', () => {
+      this.pointerLookFallback = true;
+    });
+
     document.addEventListener('pointerlockchange', () => {
       this.isLocked = document.pointerLockElement === this.renderer.domElement;
-      if (!this.isLocked) {
-        this.leftMouseDown = false;
-        if (this.started && this.ui.activeModal === 'none') {
+      if (this.isLocked) {
+        this.pointerLookFallback = false;
+      } else {
+        this.clearInputState();
+        if (this.started && this.ui.activeModal === 'none' && !this.pointerLookFallback && !this.isTouchDevice) {
           this.ui.openModal('pause');
         }
       }
@@ -288,15 +376,39 @@ export class MinecraftGame {
     });
 
     window.addEventListener('mousemove', (e) => {
-      if (!this.isLocked) return;
-      const sensitivity = 0.0022;
-      this.yaw -= e.movementX * sensitivity;
-      this.pitch -= e.movementY * sensitivity;
-      this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+      if (this.isLocked) {
+        const sensitivity = 0.0022;
+        this.yaw -= e.movementX * sensitivity;
+        this.pitch -= e.movementY * sensitivity;
+        this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+      } else if (this.fallbackDragLook && this.isPlayingActive()) {
+        const dx = e.clientX - this.fallbackLastPos.x;
+        const dy = e.clientY - this.fallbackLastPos.y;
+        this.fallbackLastPos.x = e.clientX;
+        this.fallbackLastPos.y = e.clientY;
+        this.fallbackDragDist += Math.hypot(dx, dy);
+        const sensitivity = 0.0042;
+        this.yaw -= dx * sensitivity;
+        this.pitch -= dy * sensitivity;
+        this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+        if (this.fallbackDragDist > 8 && this.leftMouseDown) {
+          this.leftMouseDown = false;
+          this.miningProgress = 0;
+          this.miningTargetKey = null;
+          this.ui.setMiningProgress(0);
+        }
+      }
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (!this.isLocked || this.ui.activeModal !== 'none') return;
+      if (!this.isPlayingActive() || this.ui.activeModal !== 'none') return;
+      if (!this.isLocked && e.target !== this.renderer.domElement) return;
+      if (!this.isLocked) {
+        this.fallbackDragLook = true;
+        this.fallbackDragDist = 0;
+        this.fallbackLastPos.x = e.clientX;
+        this.fallbackLastPos.y = e.clientY;
+      }
       if (e.button === 0) {
         this.leftMouseDown = true;
         this.handleLeftClickInstant();
@@ -306,6 +418,9 @@ export class MinecraftGame {
     });
 
     window.addEventListener('mouseup', (e) => {
+      if (!this.isLocked) {
+        this.fallbackDragLook = false;
+      }
       if (e.button === 0) {
         this.leftMouseDown = false;
         this.miningProgress = 0;
@@ -317,7 +432,7 @@ export class MinecraftGame {
     window.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener('wheel', (e) => {
-      if (!this.isLocked) return;
+      if (!this.isPlayingActive()) return;
       const dir = e.deltaY > 0 ? 1 : -1;
       this.inventory.selectedHotbar = (this.inventory.selectedHotbar + dir + HOTBAR_SIZE) % HOTBAR_SIZE;
       this.ui.renderHotbar();
@@ -335,6 +450,9 @@ export class MinecraftGame {
         if (this.ui.activeModal !== 'none') {
           this.ui.closeAllModals();
           this.requestLock();
+        } else {
+          this.clearInputState();
+          this.ui.openModal('pause');
         }
         return;
       }
@@ -345,6 +463,7 @@ export class MinecraftGame {
           this.ui.closeAllModals();
           this.requestLock();
         } else {
+          this.clearInputState();
           document.exitPointerLock?.();
           this.ui.openModal('inventory');
           this.ui.renderInventoryAndCrafting(this.hasCraftingTableAvailable());
@@ -358,6 +477,7 @@ export class MinecraftGame {
           this.ui.closeAllModals();
           this.requestLock();
         } else {
+          this.clearInputState();
           document.exitPointerLock?.();
           this.ui.openModal('pets');
           this.ui.renderPets(this.entities.getAdoptedPets());
@@ -371,6 +491,7 @@ export class MinecraftGame {
           this.ui.closeAllModals();
           this.requestLock();
         } else {
+          this.clearInputState();
           document.exitPointerLock?.();
           this.ui.openModal('guide');
         }
@@ -405,6 +526,7 @@ export class MinecraftGame {
         if (now - this.lastSpaceTime < 300) {
           this.isFlying = !this.isFlying;
           this.playerVel.y = 0;
+          this.ui.setFlyingTouchVisible(this.isFlying);
           this.ui.showToast(this.isFlying ? '🪽 飞行已开启（空格上升，Shift下降）' : '🪽 飞行已关闭');
         }
         this.lastSpaceTime = now;
@@ -656,13 +778,23 @@ export class MinecraftGame {
   }
 
   private breakBlock(x: number, y: number, z: number, bt: BlockType) {
-    this.world.setBlock(x, y, z, BlockType.Air);
+    const isUnderwaterSlot =
+      y <= SEA_LEVEL &&
+      (this.world.isWater(x + 1, y, z) ||
+        this.world.isWater(x - 1, y, z) ||
+        this.world.isWater(x, y, z + 1) ||
+        this.world.isWater(x, y, z - 1) ||
+        this.world.isWater(x, y + 1, z));
+    this.world.setBlock(x, y, z, isUnderwaterSlot ? BlockType.Water : BlockType.Air);
     sound.playBlockBreak();
     const def = BLOCKS[bt];
     this.entities.spawnParticles(new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5), def.iconColor, 8, false);
-    if (this.mode === 'survival' && def.drops) {
-      this.inventory.addItem(def.drops, 1);
-      this.ui.renderHotbar();
+    if (this.mode === 'survival') {
+      this.hunger = Math.max(2, this.hunger - 0.08);
+      if (def.drops) {
+        this.inventory.addItem(def.drops, 1);
+        this.ui.renderHotbar();
+      }
     }
     this.tutorial.complete('mine');
   }
@@ -680,14 +812,17 @@ export class MinecraftGame {
         if (this.mode === 'survival') this.inventory.consumeSelected(1);
         this.ui.renderHotbar();
         this.tutorial.complete('adopt');
+        this.saveGame();
         this.ui.showToast(`🎉 领养成功！${petRes.pet.name} 现在是你的专属小宠物啦！(按 P 管理)`);
       } else if (petRes.action === 'petted') {
         if (this.mode === 'survival') this.inventory.consumeSelected(1);
         this.ui.renderHotbar();
         this.ui.showToast(`❤️ ${petRes.pet.name} 开心地摇着尾巴！`);
       } else if (petRes.action === 'sit') {
+        this.saveGame();
         this.ui.showToast(`🪑 ${petRes.pet.name} 乖乖坐下了`);
       } else if (petRes.action === 'follow') {
+        this.saveGame();
         this.ui.showToast(`🐾 ${petRes.pet.name} 开始跟着你啦`);
       } else if (petRes.action === 'need_food') {
         this.ui.showToast(`🦴 请按数字键 2 拿出「万能宠物零食」再按 F 领养它！`);
@@ -698,16 +833,17 @@ export class MinecraftGame {
     // 2. Check if interacting with a Crafting Table in the world
     const hit = this.world.raycast(eye, dir, 6.5);
     if (hit && hit.block === BlockType.CraftingTable) {
+      this.clearInputState();
       document.exitPointerLock?.();
       this.ui.openModal('inventory');
       this.ui.renderInventoryAndCrafting(true);
       return;
     }
 
-    // 3. Eat food if holding edible food and hungry
+    // 3. Eat food if holding edible food
     if (sel && this.mode === 'survival') {
       const def = ITEMS[sel.itemId];
-      if (def?.foodValue && this.hunger < 10) {
+      if (def?.foodValue && (this.hunger < 10 || this.hp < 10)) {
         this.hunger = Math.min(10, this.hunger + def.foodValue);
         this.hp = Math.min(10, this.hp + 2);
         this.inventory.consumeSelected(1);
@@ -716,10 +852,14 @@ export class MinecraftGame {
         this.ui.showToast(`🍎 吃掉了 ${def.name}，恢复了体力！`);
         return;
       }
+      if (def?.foodValue && !def.isBlock) {
+        this.ui.showToast('😋 体力与饱食度都满啦！');
+        return;
+      }
     }
 
     // 4. Place block
-    if (hit && sel) {
+    if (hit && sel && (hit.nx !== 0 || hit.ny !== 0 || hit.nz !== 0)) {
       const def = ITEMS[sel.itemId];
       if (def?.isBlock && def.blockType !== undefined) {
         const px = hit.x + hit.nx;
@@ -736,8 +876,7 @@ export class MinecraftGame {
           pz + 1 > this.playerPos.z - 0.3 &&
           pz < this.playerPos.z + 0.3;
 
-        if (!overlapsPlayer) {
-          this.world.setBlock(px, py, pz, def.blockType);
+        if (!overlapsPlayer && this.world.setBlock(px, py, pz, def.blockType)) {
           sound.playBlockPlace();
           if (this.mode === 'survival') {
             this.inventory.consumeSelected(1);
@@ -780,7 +919,7 @@ export class MinecraftGame {
     }
     this.wasInWater = inWater;
 
-    // Movement vector from WASD + Touch Joystick
+    // Movement & fallback Arrow look
     let forward = 0;
     let right = 0;
     const active = this.isPlayingActive();
@@ -791,6 +930,12 @@ export class MinecraftGame {
       if (this.keys.has('KeyA')) right -= 1;
       forward += this.joyVec.y;
       right += this.joyVec.x;
+
+      const lookSpeed = 2.0;
+      if (this.keys.has('ArrowLeft')) this.yaw += lookSpeed * dt;
+      if (this.keys.has('ArrowRight')) this.yaw -= lookSpeed * dt;
+      if (this.keys.has('ArrowUp')) this.pitch = Math.min(Math.PI / 2 - 0.01, this.pitch + lookSpeed * dt);
+      if (this.keys.has('ArrowDown')) this.pitch = Math.max(-Math.PI / 2 + 0.01, this.pitch - lookSpeed * dt);
     }
 
     const sinY = Math.sin(this.yaw);
@@ -821,7 +966,7 @@ export class MinecraftGame {
       this.playerVel.y -= 6.5 * dt;
       this.playerVel.y *= 0.92;
       if (wantJump) {
-        this.playerVel.y = 4.2;
+        this.playerVel.y = headInWater ? 4.5 : 7.4;
       }
     } else {
       this.playerVel.y -= 23.0 * dt;
@@ -857,12 +1002,22 @@ export class MinecraftGame {
       this.playerVel.y = 0;
     }
 
-    // Track tutorial movement & footstep audio
+    // Void safety clamp
+    if (this.playerPos.y < -8) {
+      const sy = this.world.getSurfaceY(this.playerPos.x, this.playerPos.z);
+      this.playerPos.y = sy + 0.5;
+      this.playerVel.set(0, 0, 0);
+    }
+
+    // Track tutorial movement, gentle hunger drain & footstep audio
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
     if (horizSpeed > 0.8) {
       this.moveAccum += horizSpeed * dt;
       if (this.moveAccum > 3.5) {
         this.tutorial.complete('move');
+      }
+      if (this.mode === 'survival') {
+        this.hunger = Math.max(2, this.hunger - horizSpeed * dt * 0.015);
       }
       if (this.onGround || inWater) {
         this.stepAccum += horizSpeed * dt;
@@ -1006,9 +1161,9 @@ export class MinecraftGame {
       if (data.tutorial) this.tutorial.load(data.tutorial);
       if (data.diffs) {
         this.world.loadDiffs(data.diffs);
-        this.world.updateChunksAround(this.playerPos.x, this.playerPos.z, 4);
-        this.world.rebuildAllDirtyImmediate();
       }
+      this.world.updateChunksAround(this.playerPos.x, this.playerPos.z, 4);
+      this.world.rebuildAllDirtyImmediate();
       if (Array.isArray(data.pets)) {
         for (const p of data.pets) {
           this.entities.spawnPet(p.species, p.x, p.y, p.z, true, p.name, p.collarColor, p.sitting);

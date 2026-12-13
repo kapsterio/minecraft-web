@@ -154,15 +154,15 @@ function drawTile(ctx: CanvasRenderingContext2D, name: string, ox: number, oy: n
       ctx.fillRect(ox + 8, oy + 10, 6, 1);
       break;
     case 'glass':
-      ctx.fillStyle = 'rgba(205, 238, 255, 0.32)';
-      ctx.fillRect(ox, oy, TILE_SIZE, TILE_SIZE);
-      ctx.strokeStyle = 'rgba(235, 248, 255, 0.9)';
+      ctx.clearRect(ox, oy, TILE_SIZE, TILE_SIZE);
+      ctx.strokeStyle = 'rgba(215, 244, 255, 0.95)';
       ctx.lineWidth = 1;
       ctx.strokeRect(ox + 0.5, oy + 0.5, TILE_SIZE - 1, TILE_SIZE - 1);
-      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
       ctx.fillRect(ox + 3, oy + 3, 2, 1);
       ctx.fillRect(ox + 4, oy + 4, 2, 1);
       ctx.fillRect(ox + 10, oy + 11, 2, 1);
+      ctx.fillRect(ox + 11, oy + 10, 1, 1);
       break;
     case 'coal_ore':
     case 'iron_ore':

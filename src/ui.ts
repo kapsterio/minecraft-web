@@ -108,6 +108,13 @@ export class GameUI {
       <div class="top-right-hud">
         <div class="status-pill" id="status-pill">☀️ 白天 · 🌿 青青草原</div>
         <div class="ocean-safe-badge" id="ocean-safe-badge">🛡️ 安全海洋区域 · 无任何怪物 · 畅游看鱼</div>
+        <div class="touch-quick-bar">
+          <button class="touch-pill-btn" id="touch-btn-inv">🎒 背包</button>
+          <button class="touch-pill-btn" id="touch-btn-pets">🐾 宠物</button>
+          <button class="touch-pill-btn" id="touch-btn-mode">✨ 模式</button>
+          <button class="touch-pill-btn" id="touch-btn-guide">📖</button>
+          <button class="touch-pill-btn" id="touch-btn-pause">⏸️</button>
+        </div>
         <div class="shortcut-bar">
           <span><kbd>WASD</kbd> 移动</span>
           <span><kbd>左键</kbd> 挖掘</span>
@@ -116,6 +123,7 @@ export class GameUI {
           <span><kbd>P</kbd> 宠物</span>
           <span><kbd>H</kbd> 教程</span>
           <span><kbd>M</kbd> 切换模式</span>
+          <span><kbd>ESC</kbd> 暂停</span>
         </div>
       </div>
 
@@ -127,13 +135,6 @@ export class GameUI {
 
       <!-- Touch Controls (Mobile / Tablet) -->
       <div class="touch-controls" id="touch-controls">
-        <div class="touch-quick-bar">
-          <button class="touch-pill-btn" id="touch-btn-inv">🎒 背包</button>
-          <button class="touch-pill-btn" id="touch-btn-pets">🐾 宠物</button>
-          <button class="touch-pill-btn" id="touch-btn-mode">✨ 模式</button>
-          <button class="touch-pill-btn" id="touch-btn-guide">📖</button>
-          <button class="touch-pill-btn" id="touch-btn-pause">⏸️</button>
-        </div>
         <div class="joystick-zone" id="joystick-zone">
           <div class="joystick-knob" id="joystick-knob"></div>
         </div>
@@ -441,7 +442,7 @@ export class GameUI {
         </div>
         <div style="display:flex;align-items:center;gap:6px;">
           <span style="font-size:12px;color:#94a3b8;">名字:</span>
-          <input class="pet-name-input" value="${p.name}" maxlength="12" />
+          <input class="pet-name-input" maxlength="12" />
         </div>
         <div style="font-size:11.5px;color:#94a3b8;">状态：${p.sitting ? '🪑 坐下休息' : '🏃 跟随主人'} · 坐标 (${p.x}, ${p.y}, ${p.z})</div>
         <div class="pet-card-actions">
@@ -450,6 +451,7 @@ export class GameUI {
         </div>
       `;
       const input = card.querySelector('.pet-name-input') as HTMLInputElement;
+      input.value = p.name;
       input.addEventListener('change', () => this.hooks.onRenamePet(p.id, input.value));
       card.querySelector('.btn-sit')!.addEventListener('click', () => this.hooks.onTogglePetSit(p.id));
       card.querySelector('.btn-tp')!.addEventListener('click', () => this.hooks.onTeleportPet(p.id));
@@ -460,25 +462,45 @@ export class GameUI {
   public renderTutorial() {
     const step = this.tutorial.getCurrentStep();
     const prog = this.tutorial.getProgress();
+    const collapsed = this.tutorial.collapsed;
+    const toggleBtn = `<button class="tutorial-toggle" id="tutorial-toggle-btn" title="${collapsed ? '展开引导' : '收起引导'}">${collapsed ? '展开' : '收起'}</button>`;
+
     if (!step) {
       this.tutorialCardEl.innerHTML = `
         <div class="tutorial-header">
           <div class="tutorial-badge">🎉 新手引导全部完成！</div>
-          <span class="tutorial-progress">${prog.done}/${prog.total}</span>
+          <div class="tutorial-header-right">
+            <span class="tutorial-progress">${prog.done}/${prog.total}</span>
+            ${toggleBtn}
+          </div>
         </div>
-        <div class="tutorial-desc">你已经掌握了挖掘、建造、合成、领养宠物和探索安全海洋！随时按 <b>H</b> 查看指南或按 <b>P</b> 管理宠物。</div>
+        ${collapsed ? '' : '<div class="tutorial-desc">你已经掌握了挖掘、建造、合成、领养宠物和探索安全海洋！随时按 <b>H</b> 查看指南或按 <b>P</b> 管理宠物。</div>'}
       `;
-      return;
+    } else {
+      this.tutorialCardEl.innerHTML = `
+        <div class="tutorial-header">
+          <div class="tutorial-badge">🧭 新手引导任务</div>
+          <div class="tutorial-header-right">
+            <span class="tutorial-progress">${prog.done}/${prog.total}</span>
+            ${toggleBtn}
+          </div>
+        </div>
+        ${
+          collapsed
+            ? ''
+            : `
+          <div class="tutorial-title">${step.title}</div>
+          <div class="tutorial-desc">${step.description}</div>
+          <div class="tutorial-hint">👉 ${step.hint}</div>
+        `
+        }
+      `;
     }
-    this.tutorialCardEl.innerHTML = `
-      <div class="tutorial-header">
-        <div class="tutorial-badge">🧭 新手引导任务</div>
-        <span class="tutorial-progress">${prog.done}/${prog.total}</span>
-      </div>
-      <div class="tutorial-title">${step.title}</div>
-      <div class="tutorial-desc">${step.description}</div>
-      <div class="tutorial-hint">👉 ${step.hint}</div>
-    `;
+
+    this.tutorialCardEl.querySelector('#tutorial-toggle-btn')?.addEventListener('click', () => {
+      this.tutorial.collapsed = !this.tutorial.collapsed;
+      this.renderTutorial();
+    });
   }
 
   public updateVitals(hp: number, hunger: number, oxygen: number, mode: GameMode, inWater: boolean) {
@@ -486,9 +508,11 @@ export class GameUI {
       this.vitalsEl.innerHTML = `<span style="color:#38bdf8;font-weight:700;">✨ 创造模式 · 无限方块 · 双击空格飞行</span>`;
       return;
     }
-    const hearts = '❤️'.repeat(Math.ceil(hp / 2)) + '🖤'.repeat(Math.max(0, 5 - Math.ceil(hp / 2)));
-    const food = '🍗'.repeat(Math.ceil(hunger / 2));
-    const oxy = inWater ? `<span style="color:#7dd3fc;">🫧 ${Math.ceil(oxygen * 10)}%</span>` : '';
+    const heartCount = Math.max(0, Math.min(5, Math.ceil(hp / 2)));
+    const foodCount = Math.max(0, Math.min(5, Math.ceil(hunger / 2)));
+    const hearts = '❤️'.repeat(heartCount) + '🖤'.repeat(5 - heartCount);
+    const food = '🍗'.repeat(foodCount) + (foodCount < 5 ? `<span style="opacity:0.28">${'🍗'.repeat(5 - foodCount)}</span>` : '');
+    const oxy = inWater ? `<span style="color:#7dd3fc;">🫧 ${Math.max(0, Math.ceil(oxygen * 10))}%</span>` : '';
     this.vitalsEl.innerHTML = `<span>${hearts}</span> ${oxy} <span>${food}</span>`;
   }
 

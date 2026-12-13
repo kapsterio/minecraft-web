@@ -125,6 +125,24 @@ body {
   align-items: center;
   gap: 6px;
 }
+.tutorial-header-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tutorial-toggle {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #e2e8f0;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tutorial-toggle:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
 .tutorial-progress {
   font-size: 11px;
   background: rgba(56, 189, 248, 0.2);
@@ -270,6 +288,7 @@ body {
   padding: 5px;
   border-radius: 12px;
   backdrop-filter: blur(8px);
+  pointer-events: auto;
 }
 .slot {
   position: relative;
@@ -698,14 +717,16 @@ body.is-touch .shortcut-bar {
   display: flex;
 }
 
-/* Quick menu strip for touch devices */
+/* Quick menu strip for touch devices (flows cleanly inside .top-right-hud) */
 .touch-quick-bar {
-  position: fixed;
-  top: max(54px, calc(env(safe-area-inset-top) + 48px));
-  right: max(12px, env(safe-area-inset-right));
-  display: flex;
+  display: none;
   gap: 6px;
   pointer-events: auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+body.is-touch .touch-quick-bar {
+  display: flex;
 }
 .touch-pill-btn {
   background: rgba(15, 23, 42, 0.72);

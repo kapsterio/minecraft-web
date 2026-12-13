@@ -257,10 +257,14 @@ export class Inventory {
 
   public craft(recipe: Recipe, hasCraftingTable: boolean): boolean {
     if (!this.canCraft(recipe, hasCraftingTable)) return false;
+    const backup = this.slots.map((s) => (s ? { ...s } : null));
     for (const ing of recipe.ingredients) {
       this.removeItem(ing.itemId, ing.count);
     }
-    this.addItem(recipe.output.itemId, recipe.output.count);
+    if (!this.addItem(recipe.output.itemId, recipe.output.count)) {
+      this.slots = backup;
+      return false;
+    }
     return true;
   }
 
