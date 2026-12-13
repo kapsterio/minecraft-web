@@ -6,10 +6,26 @@
   -webkit-user-select: none;
 }
 
+:root {
+  --app-height: 100%;
+}
+
+/* Home Screen web app: 100vh / 100lvh cover the full screen even when
+   innerHeight is reported short (iOS black-translucent status bar bug). */
+html.is-standalone {
+  --app-height: 100vh;
+}
+@supports (height: 100lvh) {
+  html.is-standalone {
+    --app-height: 100lvh;
+  }
+}
+
 html,
 body {
   width: 100%;
-  height: 100%;
+  height: var(--app-height);
+  min-height: var(--app-height);
   overflow: hidden;
   overscroll-behavior: none;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -30,9 +46,10 @@ body {
 
 #game-container {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
   width: 100%;
-  height: 100%;
+  height: var(--app-height);
   z-index: 1;
 }
 
@@ -44,14 +61,17 @@ body {
 
 #ui-root {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--app-height);
   z-index: 10;
   pointer-events: none;
 }
 
 /* Crosshair */
 .crosshair {
-  position: fixed;
+  position: absolute;
   top: 50%;
   left: 50%;
   width: 20px;
@@ -81,7 +101,7 @@ body {
 
 /* Target / Pet Hint above crosshair */
 .target-prompt {
-  position: fixed;
+  position: absolute;
   top: calc(50% + 26px);
   left: 50%;
   transform: translateX(-50%);
@@ -99,7 +119,7 @@ body {
 
 /* Mining progress bar */
 .mining-bar-wrap {
-  position: fixed;
+  position: absolute;
   top: calc(50% + 56px);
   left: 50%;
   transform: translateX(-50%);
@@ -119,7 +139,7 @@ body {
 
 /* Top-left Tutorial Card */
 .tutorial-card {
-  position: fixed;
+  position: absolute;
   top: max(16px, env(safe-area-inset-top));
   left: max(16px, env(safe-area-inset-left));
   width: 300px;
@@ -193,7 +213,7 @@ body {
 
 /* Top-right Status Pill */
 .top-right-hud {
-  position: fixed;
+  position: absolute;
   top: max(16px, env(safe-area-inset-top));
   right: max(16px, env(safe-area-inset-right));
   display: flex;
@@ -397,7 +417,7 @@ body.is-multiplayer .shortcut-bar .mp-only {
 
 /* Multiplayer Chat Box */
 .chat-box {
-  position: fixed;
+  position: absolute;
   left: max(16px, env(safe-area-inset-left));
   bottom: max(108px, calc(env(safe-area-inset-bottom) + 96px));
   width: min(330px, 42vw);
@@ -406,6 +426,9 @@ body.is-multiplayer .shortcut-bar .mp-only {
   gap: 6px;
   pointer-events: none;
   z-index: 20;
+}
+body.is-touch .chat-box {
+  bottom: max(228px, calc(env(safe-area-inset-bottom) + 220px));
 }
 .chat-messages {
   display: flex;
@@ -542,7 +565,7 @@ body.is-multiplayer .shortcut-bar .mp-only {
 
 /* Toast Notification */
 .toast-container {
-  position: fixed;
+  position: absolute;
   top: 76px;
   left: 50%;
   transform: translateX(-50%);
@@ -570,7 +593,7 @@ body.is-multiplayer .shortcut-bar .mp-only {
 
 /* Bottom HUD: Bars + Hotbar */
 .bottom-hud {
-  position: fixed;
+  position: absolute;
   bottom: max(16px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
@@ -652,7 +675,7 @@ body.is-multiplayer .shortcut-bar .mp-only {
 
 /* Modals */
 .modal-backdrop {
-  position: fixed;
+  position: absolute;
   inset: 0;
   background: rgba(2, 6, 23, 0.7);
   backdrop-filter: blur(8px);
@@ -724,7 +747,7 @@ body.is-multiplayer .shortcut-bar .mp-only {
 
 /* Title / Start Overlay */
 .start-screen {
-  position: fixed;
+  position: absolute;
   inset: 0;
   background: radial-gradient(circle at 50% 30%, rgba(30, 58, 138, 0.82), rgba(15, 23, 42, 0.95));
   backdrop-filter: blur(8px);
@@ -917,7 +940,7 @@ body.is-multiplayer .shortcut-bar .mp-only {
 
 /* Underwater tint */
 .underwater-overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
   background: rgba(14, 116, 184, 0.36);
   pointer-events: none;
@@ -925,7 +948,7 @@ body.is-multiplayer .shortcut-bar .mp-only {
   z-index: 5;
 }
 .hurt-overlay {
-  position: fixed;
+  position: absolute;
   inset: 0;
   background: rgba(220, 38, 38, 0.35);
   pointer-events: none;
@@ -943,12 +966,12 @@ body.is-multiplayer .shortcut-bar .mp-only {
 .touch-controls {
   --joy-size: 122px;
   --knob-size: 50px;
-  --arc-r: 102px;
-  --btn-size: 56px;
+  --jump-btn-size: 68px;
+  --btn-size: 58px;
   --joy-bottom: max(92px, calc(env(safe-area-inset-bottom) + 84px));
   --joy-inset: 22px;
   display: none;
-  position: fixed;
+  position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 15;
@@ -960,7 +983,51 @@ body.is-touch .shortcut-bar {
   display: none;
 }
 
-/* Virtual Joysticks (left: move, right: look, same horizontal level) */
+/* Tap / Long-press Screen Mine & Attack Circular Indicator */
+.touch-mine-ring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--joy-size);
+  height: var(--joy-size);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.1) 62%,
+    rgba(255, 255, 255, 0.2) 100%
+  );
+  border: 2.5px solid rgba(255, 255, 255, 0.78);
+  box-shadow: 0 0 18px rgba(255, 255, 255, 0.28), inset 0 0 12px rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+  opacity: 0;
+  --ring-base-scale: 0.42;
+  transform: translate(-50%, -50%) scale(var(--ring-base-scale));
+  transition: opacity 0.14s ease-out, transform 0.16s ease-out, border-color 0.12s ease-out;
+  will-change: transform, opacity;
+}
+.touch-mine-ring.visible {
+  opacity: 1;
+}
+.touch-mine-ring.expanding {
+  opacity: 1;
+  border-color: rgba(250, 204, 21, 0.92);
+  box-shadow: 0 0 24px rgba(250, 204, 21, 0.42), inset 0 0 16px rgba(255, 255, 255, 0.22);
+  animation: touchMineRingPulse 0.95s ease-in-out infinite;
+}
+@keyframes touchMineRingPulse {
+  0% {
+    transform: translate(-50%, -50%) scale(var(--ring-base-scale));
+  }
+  72% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(var(--ring-base-scale));
+  }
+}
+
+/* Virtual Movement Joystick (Left) */
 .joystick-zone {
   width: var(--joy-size);
   height: var(--joy-size);
@@ -973,11 +1040,39 @@ body.is-touch .shortcut-bar {
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: border-color 0.15s ease-out, box-shadow 0.15s ease-out;
 }
 .joystick-move {
-  position: fixed;
+  position: absolute;
   left: max(var(--joy-inset), env(safe-area-inset-left));
   bottom: var(--joy-bottom);
+}
+.joystick-sprint-ring {
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  --sprint-progress: 0;
+  background: conic-gradient(
+    from -90deg,
+    rgba(250, 204, 21, 0.95) calc(var(--sprint-progress) * 360deg),
+    rgba(255, 255, 255, 0.14) 0deg
+  );
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  transition: opacity 0.12s ease-out;
+}
+.joystick-move.sprint-charging .joystick-sprint-ring,
+.joystick-move.sprinting .joystick-sprint-ring {
+  opacity: 1;
+}
+.joystick-move.sprint-charging {
+  border-color: rgba(250, 204, 21, 0.55);
+}
+.joystick-move.sprinting {
+  border-color: rgba(250, 204, 21, 0.95);
+  box-shadow: 0 0 22px rgba(250, 204, 21, 0.55);
 }
 .joystick-knob {
   width: var(--knob-size);
@@ -987,31 +1082,57 @@ body.is-touch .shortcut-bar {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
   transform: translate(0px, 0px);
   pointer-events: none;
+  transition: background 0.15s ease-out, box-shadow 0.15s ease-out;
+}
+.joystick-move.sprint-charging .joystick-knob {
+  background: rgba(254, 249, 195, 0.9);
+}
+.joystick-move.sprinting .joystick-knob {
+  background: rgba(253, 224, 71, 0.98);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.65);
+}
+.joystick-sprint-tag {
+  position: absolute;
+  top: -28px;
+  left: 50%;
+  transform: translateX(-50%) scale(0.95);
+  background: rgba(15, 23, 42, 0.84);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  color: #fde047;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease-out, transform 0.14s ease-out, background 0.14s ease-out;
+}
+.joystick-move.sprint-charging .joystick-sprint-tag {
+  opacity: 0.92;
+  transform: translateX(-50%) scale(1);
+}
+.joystick-move.sprinting .joystick-sprint-tag {
+  opacity: 1;
+  transform: translateX(-50%) scale(1.06);
+  background: rgba(202, 138, 4, 0.9);
+  border-color: #fef08a;
+  color: #ffffff;
 }
 
-/* Right Look Joystick + Concentric Arc Action Buttons */
+/* Right Action Buttons: Horizontal Layout (Jump left of Place/Adopt, Descend above Jump when flying) */
 .right-touch-cluster {
-  position: fixed;
+  position: absolute;
   right: max(var(--joy-inset), env(safe-area-inset-right));
   bottom: var(--joy-bottom);
-  width: var(--joy-size);
-  height: var(--joy-size);
-  pointer-events: none;
-}
-.joystick-look {
-  position: relative;
-  width: 100%;
-  height: 100%;
-}
-.touch-actions {
-  position: absolute;
-  inset: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
   pointer-events: none;
 }
 .touch-btn {
-  position: absolute;
-  top: 50%;
-  left: 50%;
+  position: relative;
   width: var(--btn-size);
   height: var(--btn-size);
   border-radius: 50%;
@@ -1032,13 +1153,7 @@ body.is-touch .shortcut-bar {
   touch-action: none;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
   -webkit-tap-highlight-color: transparent;
-  --btn-angle: 0deg;
-  --btn-scale: 1;
-  transform: translate(-50%, -50%)
-    rotate(var(--btn-angle))
-    translateY(calc(-1 * var(--arc-r)))
-    rotate(calc(-1 * var(--btn-angle)))
-    scale(var(--btn-scale));
+  transform: scale(1);
   transition: transform 0.08s ease-out, background 0.1s, border-color 0.1s;
 }
 .touch-btn .t-icon {
@@ -1047,24 +1162,29 @@ body.is-touch .shortcut-bar {
 }
 .touch-btn.pressed,
 .touch-btn:active {
-  --btn-scale: 0.92;
-  background: rgba(56, 189, 248, 0.55);
+  transform: scale(0.92);
+  background: rgba(56, 189, 248, 0.62);
   border-color: #fde047;
 }
-.touch-btn-mine {
-  --btn-angle: -52deg;
-  background: rgba(239, 68, 68, 0.45);
+.touch-btn-jump {
+  width: var(--jump-btn-size);
+  height: var(--jump-btn-size);
+  font-size: 11px;
+  background: rgba(56, 189, 248, 0.45);
+}
+.touch-btn-jump .t-icon {
+  font-size: 20px;
 }
 .touch-btn-place {
-  --btn-angle: -15deg;
+  width: var(--jump-btn-size);
+  height: var(--jump-btn-size);
+  font-size: 10.5px;
   background: rgba(34, 197, 94, 0.48);
 }
-.touch-btn-jump {
-  --btn-angle: 22deg;
-  background: rgba(59, 130, 246, 0.48);
-}
 .touch-btn-down {
-  --btn-angle: -89deg;
+  position: absolute;
+  left: calc((var(--jump-btn-size) - var(--btn-size)) / 2);
+  bottom: calc(var(--jump-btn-size) + 12px);
   display: none;
   background: rgba(168, 85, 247, 0.48);
 }
@@ -1185,8 +1305,8 @@ body.is-touch .touch-quick-bar {
   .touch-controls {
     --joy-size: 112px;
     --knob-size: 46px;
-    --arc-r: 94px;
-    --btn-size: 52px;
+    --jump-btn-size: 62px;
+    --btn-size: 54px;
     --joy-inset: 18px;
   }
   .touch-btn .t-icon {
@@ -1199,8 +1319,8 @@ body.is-touch .touch-quick-bar {
   .touch-controls {
     --joy-size: 106px;
     --knob-size: 44px;
-    --arc-r: 88px;
-    --btn-size: 48px;
+    --jump-btn-size: 58px;
+    --btn-size: 50px;
     --joy-bottom: max(18px, env(safe-area-inset-bottom));
     --joy-inset: 20px;
   }

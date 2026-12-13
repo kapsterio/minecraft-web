@@ -86,13 +86,21 @@ export class MinecraftGame {
   // Touch state
   private joyTouchId: number | null = null;
   private joyVec = { x: 0, y: 0 };
-  private lookJoyTouchId: number | null = null;
-  private lookJoyVec = { x: 0, y: 0 };
+  private touchJoyFull = false;
+  private touchSprintCharge = 0;
+  private touchSprinting = false;
   private lookTouchId: number | null = null;
   private lookLastPos = { x: 0, y: 0 };
+  private screenTouchStartPos = { x: 0, y: 0 };
+  private screenTouchMoved = false;
+  private screenTouchLongPress = false;
+  private screenTouchHoldTimer: number | null = null;
+  private touchRingHideTimer: number | null = null;
+  private touchActionCooldown = 0;
   private touchJumping = false;
+  private touchJumpBuffer = 0;
   private touchDescending = false;
-  private lastTouchJumpTime = 0;
+  private lastTouchJumpTapTime = 0;
 
   // World clock (starts in bright morning)
   private timeOfDay = 0.25; // 0..1 (0.25 = morning, 0.5 = noon, 0.75 = sunset, 0.9 = night)
@@ -353,14 +361,100 @@ export class MinecraftGame {
     this.requestLock();
   }
 
+  private vhProbe: HTMLDivElement | null = null;
+  private vpDebugEl: HTMLDivElement | null = null;
+
+  /** Height of a fixed element sized with the given CSS length (e.g. 100lvh / 100vh). */
+  private probeCssHeight(cssHeight: string): number {
+    if (!this.vhProbe) {
+      const el = document.createElement('div');
+      el.style.cssText =
+        'position:fixed;top:0;left:0;width:1px;visibility:hidden;pointer-events:none;z-index:-1;';
+      document.body.appendChild(el);
+      this.vhProbe = el;
+    }
+    this.vhProbe.style.height = cssHeight;
+    return Math.round(this.vhProbe.getBoundingClientRect().height);
+  }
+
+  private getViewportSize(): { width: number; height: number; expandStandalone: boolean } {
+    const width = Math.max(1, Math.round(window.innerWidth || document.documentElement.clientWidth));
+    const innerH = Math.max(1, Math.round(window.innerHeight || document.documentElement.clientHeight));
+    let height = innerH;
+    let expandStandalone = false;
+
+    // iOS / iPadOS Home Screen web apps with a black-translucent status bar report
+    // innerHeight / 100% shorter than the real screen (by the status bar height),
+    // which leaves a dark strip at the bottom in both orientations.
+    if (this.isStandaloneApp()) {
+      const sw = Math.round(window.screen.width);
+      const sh = Math.round(window.screen.height);
+      const isLandscape = width > innerH;
+      const screenH = isLandscape ? Math.min(sw, sh) : Math.max(sw, sh);
+      const screenW = isLandscape ? Math.max(sw, sh) : Math.min(sw, sh);
+      // Only trust the screen size when the app really spans the full screen width
+      // (avoids stretching in iPad Split View / Stage Manager windows).
+      const fullWidth = Math.abs(width - screenW) <= 4;
+
+      const candidates = [
+        innerH,
+        Math.round(document.documentElement.clientHeight),
+        Math.round(window.visualViewport?.height ?? 0),
+        this.probeCssHeight('100vh'),
+        CSS.supports?.('height', '100lvh') ? this.probeCssHeight('100lvh') : 0,
+        Math.round(window.outerHeight || 0),
+        fullWidth ? screenH : 0,
+      ];
+      const cap = fullWidth ? screenH : innerH + 90;
+      const best = Math.min(cap, Math.max(...candidates));
+      if (best > innerH) {
+        height = best;
+        expandStandalone = true;
+      }
+    }
+
+    return { width, height, expandStandalone };
+  }
+
   private handleResize() {
-    const width = this.container.clientWidth || window.innerWidth;
-    const height = this.container.clientHeight || window.innerHeight;
+    const { width, height, expandStandalone } = this.getViewportSize();
     if (width <= 0 || height <= 0) return;
+    const root = document.documentElement;
+    root.classList.toggle('is-standalone', this.isStandaloneApp());
+    if (expandStandalone) {
+      root.style.setProperty('--app-height', `${height}px`);
+    } else {
+      root.style.removeProperty('--app-height');
+    }
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(width, height, false);
+    this.updateViewportDebug(width, height);
+  }
+
+  /** Open the game with ?vpdebug to show viewport metrics (for diagnosing device layout issues). */
+  private updateViewportDebug(appW: number, appH: number) {
+    if (!new URLSearchParams(location.search).has('vpdebug')) return;
+    if (!this.vpDebugEl) {
+      const el = document.createElement('div');
+      el.style.cssText =
+        'position:fixed;left:50%;top:40%;transform:translateX(-50%);z-index:9999;background:rgba(0,0,0,.8);color:#0f0;font:12px/1.4 monospace;padding:8px 10px;border-radius:8px;pointer-events:none;white-space:pre;';
+      document.body.appendChild(el);
+      this.vpDebugEl = el;
+    }
+    const cs = getComputedStyle(document.documentElement);
+    const rect = this.container.getBoundingClientRect();
+    this.vpDebugEl.textContent = [
+      `standalone=${this.isStandaloneApp()} dpr=${window.devicePixelRatio}`,
+      `inner=${window.innerWidth}x${window.innerHeight}`,
+      `outer=${window.outerWidth}x${window.outerHeight}`,
+      `screen=${screen.width}x${screen.height}`,
+      `clientH=${document.documentElement.clientHeight} vv=${Math.round(window.visualViewport?.height ?? 0)}`,
+      `100vh=${this.probeCssHeight('100vh')} 100lvh=${this.probeCssHeight('100lvh')}`,
+      `app=${appW}x${appH} --app-height=${cs.getPropertyValue('--app-height') || '-'}`,
+      `container top=${Math.round(rect.top)} h=${Math.round(rect.height)}`,
+    ].join('\n');
   }
 
   private isFullscreenSupported(): boolean {
@@ -449,6 +543,35 @@ export class MinecraftGame {
     }
   }
 
+  private showTouchMineRing(x: number, y: number, expanding = false) {
+    if (this.touchRingHideTimer !== null) {
+      clearTimeout(this.touchRingHideTimer);
+      this.touchRingHideTimer = null;
+    }
+    const ring = this.ui.touchActionRingEl;
+    ring.style.left = `${x}px`;
+    ring.style.top = `${y}px`;
+    ring.classList.add('visible');
+    ring.classList.toggle('expanding', expanding);
+  }
+
+  private hideTouchMineRing(delayMs = 0) {
+    if (this.touchRingHideTimer !== null) {
+      clearTimeout(this.touchRingHideTimer);
+      this.touchRingHideTimer = null;
+    }
+    const ring = this.ui.touchActionRingEl;
+    ring.classList.remove('expanding');
+    if (delayMs > 0) {
+      this.touchRingHideTimer = window.setTimeout(() => {
+        ring.classList.remove('visible');
+        this.touchRingHideTimer = null;
+      }, delayMs);
+    } else {
+      ring.classList.remove('visible');
+    }
+  }
+
   private clearInputState() {
     this.keys.clear();
     this.leftMouseDown = false;
@@ -458,16 +581,30 @@ export class MinecraftGame {
     this.miningTargetKey = null;
     this.ui.setMiningProgress(0);
     this.touchJumping = false;
+    this.touchJumpBuffer = 0;
     this.touchDescending = false;
+    this.lastTouchJumpTapTime = 0;
     this.joyTouchId = null;
     this.joyVec.x = 0;
     this.joyVec.y = 0;
+    this.touchJoyFull = false;
+    this.touchSprintCharge = 0;
+    this.touchSprinting = false;
+    this.ui.joystickZoneEl.classList.remove('sprinting', 'sprint-charging');
+    this.ui.joystickSprintRingEl.style.setProperty('--sprint-progress', '0');
     this.ui.joystickKnobEl.style.transform = 'translate(0px, 0px)';
-    this.lookJoyTouchId = null;
-    this.lookJoyVec.x = 0;
-    this.lookJoyVec.y = 0;
-    this.ui.lookJoystickKnobEl.style.transform = 'translate(0px, 0px)';
+    this.ui.touchJumpBtn.classList.remove('pressed');
+    this.ui.touchPlaceBtn.classList.remove('pressed');
+    this.ui.touchDownBtn.classList.remove('pressed');
+    if (this.screenTouchHoldTimer !== null) {
+      clearTimeout(this.screenTouchHoldTimer);
+      this.screenTouchHoldTimer = null;
+    }
+    this.hideTouchMineRing(0);
     this.lookTouchId = null;
+    this.screenTouchMoved = false;
+    this.screenTouchLongPress = false;
+    this.touchActionCooldown = 0;
   }
 
   private startMultiplayerGame(mode: GameMode, playerName: string) {
@@ -801,6 +938,13 @@ export class MinecraftGame {
     window.addEventListener('orientationchange', () => {
       onViewportChange();
       setTimeout(onViewportChange, 150);
+      setTimeout(onViewportChange, 350);
+    });
+    window.addEventListener('pageshow', onViewportChange);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        onViewportChange();
+      }
     });
 
     const onFullscreenChange = () => {
@@ -880,6 +1024,7 @@ export class MinecraftGame {
       }
       if (e.button === 0) {
         this.leftMouseDown = true;
+        this.touchActionCooldown = 0.28;
         this.handleLeftClickInstant();
       } else if (e.button === 2) {
         this.handleRightClickOrInteract();
@@ -1048,103 +1193,91 @@ export class MinecraftGame {
   }
 
   private bindTouchEvents() {
-    const bindVirtualJoystick = (
-      zone: HTMLElement,
-      knob: HTMLElement,
-      targetVec: { x: number; y: number },
-      getTouchId: () => number | null,
-      setTouchId: (id: number | null) => void
-    ) => {
-      const update = (clientX: number, clientY: number) => {
-        const rect = zone.getBoundingClientRect();
-        const cx = rect.left + rect.width / 2;
-        const cy = rect.top + rect.height / 2;
-        const maxRadius = Math.max(24, (zone.clientWidth - knob.clientWidth) / 2);
-        let dx = clientX - cx;
-        let dy = clientY - cy;
-        const dist = Math.hypot(dx, dy);
-        if (dist > maxRadius) {
-          dx = (dx / dist) * maxRadius;
-          dy = (dy / dist) * maxRadius;
+    // Left joystick: movement + pull to full deflection for sprinting
+    const joyZone = this.ui.joystickZoneEl;
+    const joyKnob = this.ui.joystickKnobEl;
+    const updateMoveJoy = (clientX: number, clientY: number) => {
+      const rect = joyZone.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const maxRadius = Math.max(24, (joyZone.clientWidth - joyKnob.clientWidth) / 2);
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      const ratio = Math.min(1, dist / maxRadius);
+      if (dist > maxRadius) {
+        dx = (dx / dist) * maxRadius;
+        dy = (dy / dist) * maxRadius;
+      }
+      joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.joyVec.x = dx / maxRadius;
+      this.joyVec.y = -dy / maxRadius; // up = +1
+
+      this.touchJoyFull = ratio >= 0.92;
+      if (!this.touchJoyFull) {
+        this.touchSprintCharge = 0;
+        this.touchSprinting = false;
+        joyZone.classList.remove('sprint-charging', 'sprinting');
+        this.ui.joystickSprintRingEl.style.setProperty('--sprint-progress', '0');
+      }
+    };
+
+    joyZone.addEventListener(
+      'touchstart',
+      (e) => {
+        if (!this.isPlayingActive()) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.joyTouchId === null && e.changedTouches.length > 0) {
+          const t = e.changedTouches[0];
+          this.joyTouchId = t.identifier;
+          updateMoveJoy(t.clientX, t.clientY);
         }
-        knob.style.transform = `translate(${dx}px, ${dy}px)`;
-        targetVec.x = dx / maxRadius;
-        targetVec.y = -dy / maxRadius; // up = +1
-      };
+      },
+      { passive: false }
+    );
 
-      zone.addEventListener(
-        'touchstart',
-        (e) => {
-          if (!this.isPlayingActive()) return;
-          e.preventDefault();
-          e.stopPropagation();
-          if (getTouchId() === null && e.changedTouches.length > 0) {
-            const t = e.changedTouches[0];
-            setTouchId(t.identifier);
-            update(t.clientX, t.clientY);
-          }
-        },
-        { passive: false }
-      );
-
-      zone.addEventListener(
-        'touchmove',
-        (e) => {
-          const activeId = getTouchId();
-          if (activeId === null) return;
-          e.preventDefault();
-          e.stopPropagation();
-          for (let i = 0; i < e.changedTouches.length; i++) {
-            const t = e.changedTouches[i];
-            if (t.identifier === activeId) {
-              update(t.clientX, t.clientY);
-              break;
-            }
-          }
-        },
-        { passive: false }
-      );
-
-      const end = (e: TouchEvent) => {
-        const activeId = getTouchId();
+    joyZone.addEventListener(
+      'touchmove',
+      (e) => {
+        if (this.joyTouchId === null) return;
+        e.preventDefault();
+        e.stopPropagation();
         for (let i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier === activeId) {
-            setTouchId(null);
-            targetVec.x = 0;
-            targetVec.y = 0;
-            knob.style.transform = 'translate(0px, 0px)';
+          const t = e.changedTouches[i];
+          if (t.identifier === this.joyTouchId) {
+            updateMoveJoy(t.clientX, t.clientY);
             break;
           }
         }
-      };
-      zone.addEventListener('touchend', end);
-      zone.addEventListener('touchcancel', end);
+      },
+      { passive: false }
+    );
+
+    const endMoveJoy = (e: TouchEvent) => {
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === this.joyTouchId) {
+          this.joyTouchId = null;
+          this.joyVec.x = 0;
+          this.joyVec.y = 0;
+          this.touchJoyFull = false;
+          this.touchSprintCharge = 0;
+          this.touchSprinting = false;
+          joyZone.classList.remove('sprint-charging', 'sprinting');
+          this.ui.joystickSprintRingEl.style.setProperty('--sprint-progress', '0');
+          joyKnob.style.transform = 'translate(0px, 0px)';
+          break;
+        }
+      }
     };
+    joyZone.addEventListener('touchend', endMoveJoy);
+    joyZone.addEventListener('touchcancel', endMoveJoy);
 
-    // Left joystick: movement
-    bindVirtualJoystick(
-      this.ui.joystickZoneEl,
-      this.ui.joystickKnobEl,
-      this.joyVec,
-      () => this.joyTouchId,
-      (id) => {
-        this.joyTouchId = id;
-      }
-    );
-
-    // Right joystick: camera look direction
-    bindVirtualJoystick(
-      this.ui.lookJoystickZoneEl,
-      this.ui.lookJoystickKnobEl,
-      this.lookJoyVec,
-      () => this.lookJoyTouchId,
-      (id) => {
-        this.lookJoyTouchId = id;
-      }
-    );
-
-    // Drag on canvas to look around
+    // Drag anywhere on canvas to look around; tap to mine/attack; long-press to continuously mine/attack
     const canvas = this.renderer.domElement;
+    const DRAG_THRESHOLD = 10;
+    const LONG_PRESS_MS = 160;
+
     canvas.addEventListener(
       'touchstart',
       (e) => {
@@ -1155,11 +1288,33 @@ export class MinecraftGame {
         }
         if (!this.isPlayingActive()) return;
         e.preventDefault();
-        if (this.lookTouchId === null && this.lookJoyTouchId === null && e.changedTouches.length > 0) {
+        if (this.lookTouchId === null && e.changedTouches.length > 0) {
           const t = e.changedTouches[0];
           this.lookTouchId = t.identifier;
+          this.screenTouchStartPos.x = t.clientX;
+          this.screenTouchStartPos.y = t.clientY;
           this.lookLastPos.x = t.clientX;
           this.lookLastPos.y = t.clientY;
+          this.screenTouchMoved = false;
+          this.screenTouchLongPress = false;
+
+          // Show circular indicator immediately on touch
+          this.showTouchMineRing(t.clientX, t.clientY, false);
+
+          if (this.screenTouchHoldTimer !== null) {
+            clearTimeout(this.screenTouchHoldTimer);
+          }
+          const touchId = t.identifier;
+          this.screenTouchHoldTimer = window.setTimeout(() => {
+            this.screenTouchHoldTimer = null;
+            if (this.lookTouchId === touchId && !this.screenTouchMoved && this.isPlayingActive()) {
+              this.screenTouchLongPress = true;
+              this.leftMouseDown = true;
+              this.touchActionCooldown = 0.28;
+              this.showTouchMineRing(this.lookLastPos.x, this.lookLastPos.y, true);
+              this.handleLeftClickInstant(false);
+            }
+          }, LONG_PRESS_MS);
         }
       },
       { passive: false }
@@ -1177,10 +1332,35 @@ export class MinecraftGame {
             const dy = t.clientY - this.lookLastPos.y;
             this.lookLastPos.x = t.clientX;
             this.lookLastPos.y = t.clientY;
-            const sensitivity = 0.0052;
-            this.yaw -= dx * sensitivity;
-            this.pitch -= dy * sensitivity;
-            this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+
+            if (!this.screenTouchLongPress) {
+              const totalDist = Math.hypot(
+                t.clientX - this.screenTouchStartPos.x,
+                t.clientY - this.screenTouchStartPos.y
+              );
+              if (totalDist > DRAG_THRESHOLD) {
+                this.screenTouchMoved = true;
+                if (this.screenTouchHoldTimer !== null) {
+                  clearTimeout(this.screenTouchHoldTimer);
+                  this.screenTouchHoldTimer = null;
+                }
+                this.hideTouchMineRing(0);
+              }
+              if (this.screenTouchMoved) {
+                const sensitivity = 0.0092;
+                this.yaw -= dx * sensitivity;
+                this.pitch -= dy * sensitivity;
+                this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+              }
+            } else {
+              // While long-press mining/attacking, allow smooth aiming & follow finger with ring
+              const sensitivity = 0.0078;
+              this.yaw -= dx * sensitivity;
+              this.pitch -= dy * sensitivity;
+              this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch));
+              this.ui.touchActionRingEl.style.left = `${t.clientX}px`;
+              this.ui.touchActionRingEl.style.top = `${t.clientY}px`;
+            }
             break;
           }
         }
@@ -1188,72 +1368,60 @@ export class MinecraftGame {
       { passive: false }
     );
 
-    const endLook = (e: TouchEvent) => {
+    const endScreenTouch = (e: TouchEvent) => {
       for (let i = 0; i < e.changedTouches.length; i++) {
         if (e.changedTouches[i].identifier === this.lookTouchId) {
+          if (this.screenTouchHoldTimer !== null) {
+            clearTimeout(this.screenTouchHoldTimer);
+            this.screenTouchHoldTimer = null;
+          }
+          if (!this.screenTouchMoved && !this.screenTouchLongPress && this.isPlayingActive()) {
+            // Quick tap -> instant mine/attack + brief ring visibility
+            this.handleLeftClickInstant(true);
+            this.hideTouchMineRing(140);
+          } else {
+            if (this.screenTouchLongPress) {
+              this.leftMouseDown = false;
+              this.miningProgress = 0;
+              this.miningTargetKey = null;
+              this.ui.setMiningProgress(0);
+            }
+            this.hideTouchMineRing(0);
+          }
           this.lookTouchId = null;
+          this.screenTouchMoved = false;
+          this.screenTouchLongPress = false;
           break;
         }
       }
     };
-    canvas.addEventListener('touchend', endLook);
-    canvas.addEventListener('touchcancel', endLook);
+    canvas.addEventListener('touchend', endScreenTouch);
+    canvas.addEventListener('touchcancel', endScreenTouch);
 
     // Touch Action Buttons
-    const mineBtn = this.ui.touchMineBtn;
-    mineBtn.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        if (!this.isPlayingActive()) return;
-        mineBtn.classList.add('pressed');
-        this.leftMouseDown = true;
-        this.handleLeftClickInstant();
-      },
-      { passive: false }
-    );
-    const stopMine = () => {
-      mineBtn.classList.remove('pressed');
-      this.leftMouseDown = false;
-      this.miningProgress = 0;
-      this.miningTargetKey = null;
-      this.ui.setMiningProgress(0);
-    };
-    mineBtn.addEventListener('touchend', stopMine);
-    mineBtn.addEventListener('touchcancel', stopMine);
-
-    const placeBtn = this.ui.touchPlaceBtn;
-    placeBtn.addEventListener(
-      'touchstart',
-      (e) => {
-        e.preventDefault();
-        if (!this.isPlayingActive()) return;
-        placeBtn.classList.add('pressed');
-        this.handleRightClickOrInteract();
-      },
-      { passive: false }
-    );
-    placeBtn.addEventListener('touchend', () => placeBtn.classList.remove('pressed'));
-    placeBtn.addEventListener('touchcancel', () => placeBtn.classList.remove('pressed'));
-
     const jumpBtn = this.ui.touchJumpBtn;
     jumpBtn.addEventListener(
       'touchstart',
       (e) => {
         e.preventDefault();
+        e.stopPropagation();
         if (!this.isPlayingActive()) return;
         jumpBtn.classList.add('pressed');
+        this.touchJumping = true;
+        this.touchJumpBuffer = 0.14;
+
         if (this.mode === 'creative') {
           const now = performance.now();
-          if (now - this.lastTouchJumpTime < 320) {
+          if (now - this.lastTouchJumpTapTime < 320) {
             this.isFlying = !this.isFlying;
             this.playerVel.y = 0;
             this.ui.setFlyingTouchVisible(this.isFlying);
             this.ui.showToast(this.isFlying ? '🪽 飞行已开启（按住跳跃上升，下降键下降）' : '🪽 飞行已关闭');
+            this.lastTouchJumpTapTime = 0;
+          } else {
+            this.lastTouchJumpTapTime = now;
           }
-          this.lastTouchJumpTime = now;
         }
-        this.touchJumping = true;
       },
       { passive: false }
     );
@@ -1264,11 +1432,27 @@ export class MinecraftGame {
     jumpBtn.addEventListener('touchend', stopJump);
     jumpBtn.addEventListener('touchcancel', stopJump);
 
+    const placeBtn = this.ui.touchPlaceBtn;
+    placeBtn.addEventListener(
+      'touchstart',
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (!this.isPlayingActive()) return;
+        placeBtn.classList.add('pressed');
+        this.handleRightClickOrInteract();
+      },
+      { passive: false }
+    );
+    placeBtn.addEventListener('touchend', () => placeBtn.classList.remove('pressed'));
+    placeBtn.addEventListener('touchcancel', () => placeBtn.classList.remove('pressed'));
+
     const downBtn = this.ui.touchDownBtn;
     downBtn.addEventListener(
       'touchstart',
       (e) => {
         e.preventDefault();
+        e.stopPropagation();
         if (!this.isPlayingActive()) return;
         downBtn.classList.add('pressed');
         this.touchDescending = true;
@@ -1294,7 +1478,7 @@ export class MinecraftGame {
     return dir.normalize();
   }
 
-  private handleLeftClickInstant() {
+  private handleLeftClickInstant(fromTap = false) {
     const eye = this.getEyePosition();
     const dir = this.getLookDirection();
 
@@ -1311,6 +1495,16 @@ export class MinecraftGame {
       const hit = this.world.raycast(eye, dir, 6.5);
       if (hit && BLOCKS[hit.block].hardness >= 0) {
         this.breakBlock(hit.x, hit.y, hit.z, hit.block);
+      }
+      return;
+    }
+
+    // Survival quick tap gives crisp hit feedback on a block
+    if (fromTap) {
+      const hit = this.world.raycast(eye, dir, 6.5);
+      if (hit && BLOCKS[hit.block].hardness >= 0) {
+        sound.playMineHit();
+        if (this.isMultiplayer) this.mp.sendPlayerAction('swing');
       }
     }
   }
@@ -1494,19 +1688,10 @@ export class MinecraftGame {
       if (this.keys.has('ArrowRight')) this.yaw -= lookSpeed * dt;
       if (this.keys.has('ArrowUp')) this.pitch = Math.min(Math.PI / 2 - 0.01, this.pitch + lookSpeed * dt);
       if (this.keys.has('ArrowDown')) this.pitch = Math.max(-Math.PI / 2 + 0.01, this.pitch - lookSpeed * dt);
+    }
 
-      if (this.lookJoyVec.x !== 0 || this.lookJoyVec.y !== 0) {
-        const curve = (v: number) => {
-          const mag = Math.abs(v);
-          if (mag < 0.08) return 0;
-          const norm = (mag - 0.08) / 0.92;
-          return Math.sign(v) * (0.45 * norm + 0.55 * norm * norm);
-        };
-        const lx = curve(this.lookJoyVec.x);
-        const ly = curve(this.lookJoyVec.y);
-        this.yaw -= lx * 2.5 * dt;
-        this.pitch = Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, this.pitch + ly * 1.8 * dt));
-      }
+    if (this.touchJumpBuffer > 0) {
+      this.touchJumpBuffer = Math.max(0, this.touchJumpBuffer - dt);
     }
 
     const sinY = Math.sin(this.yaw);
@@ -1518,14 +1703,38 @@ export class MinecraftGame {
     );
     if (moveDir.lengthSq() > 1) moveDir.normalize();
 
-    const baseSpeed = this.isFlying ? 11.0 : inWater ? 3.8 : 5.6;
+    // Hold left joystick at full deflection for 0.55s to charge into sprint
+    const SPRINT_CHARGE_SECONDS = 0.55;
+    if (active && this.touchJoyFull && moveDir.lengthSq() > 0.25) {
+      this.touchSprintCharge = Math.min(1, this.touchSprintCharge + dt / SPRINT_CHARGE_SECONDS);
+      this.touchSprinting = this.touchSprintCharge >= 1;
+      this.ui.joystickSprintRingEl.style.setProperty('--sprint-progress', this.touchSprintCharge.toFixed(3));
+      this.ui.joystickZoneEl.classList.toggle('sprint-charging', !this.touchSprinting && this.touchSprintCharge > 0.02);
+      this.ui.joystickZoneEl.classList.toggle('sprinting', this.touchSprinting);
+      this.ui.joystickSprintTagEl.textContent = this.touchSprinting ? '🔥 快跑中' : '⚡ 蓄力快跑...';
+    } else if (this.touchSprintCharge > 0 || this.touchSprinting) {
+      this.touchSprintCharge = 0;
+      this.touchSprinting = false;
+      this.ui.joystickSprintRingEl.style.setProperty('--sprint-progress', '0');
+      this.ui.joystickZoneEl.classList.remove('sprint-charging', 'sprinting');
+    }
+
+    const isSprinting = active && this.touchSprinting && moveDir.lengthSq() > 0.25;
+    const sprintMult = isSprinting ? 1.45 : 1.0 + this.touchSprintCharge * 0.08;
+    const baseSpeed = (this.isFlying ? 11.0 : inWater ? 3.8 : 5.6) * sprintMult;
     const targetVx = moveDir.x * baseSpeed;
     const targetVz = moveDir.z * baseSpeed;
+
+    const targetFov = isSprinting ? 79 : 72 + this.touchSprintCharge * 2;
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * 10));
+      this.camera.updateProjectionMatrix();
+    }
 
     this.playerVel.x = THREE.MathUtils.lerp(this.playerVel.x, targetVx, Math.min(1, dt * 14));
     this.playerVel.z = THREE.MathUtils.lerp(this.playerVel.z, targetVz, Math.min(1, dt * 14));
 
-    const wantJump = active && (this.keys.has('Space') || this.touchJumping);
+    const wantJump = active && (this.keys.has('Space') || this.touchJumping || this.touchJumpBuffer > 0);
     const wantDescend = active && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchDescending);
 
     if (this.isFlying) {
@@ -1631,7 +1840,22 @@ export class MinecraftGame {
       this.ui.setTargetPrompt(null);
     }
 
+    this.touchActionCooldown = Math.max(0, this.touchActionCooldown - dt);
+
     const hit = this.world.raycast(eye, dir, 6.5);
+
+    if (this.leftMouseDown && this.isPlayingActive() && this.touchActionCooldown <= 0) {
+      const sel = this.inventory.getSelected();
+      const dmg = sel ? ITEMS[sel.itemId]?.damage ?? 2 : 2;
+      if (this.entities.tryAttackMob(eye, dir, dmg)) {
+        if (this.isMultiplayer) this.mp.sendPlayerAction('swing');
+        this.touchActionCooldown = 0.35;
+      } else if (this.mode === 'creative' && hit && BLOCKS[hit.block].hardness >= 0) {
+        this.breakBlock(hit.x, hit.y, hit.z, hit.block);
+        this.touchActionCooldown = 0.24;
+      }
+    }
+
     if (hit) {
       this.highlightBox.visible = true;
       this.highlightBox.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5);

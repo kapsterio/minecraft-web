@@ -97,11 +97,11 @@ export class GameUI {
 
   public joystickZoneEl!: HTMLElement;
   public joystickKnobEl!: HTMLElement;
-  public lookJoystickZoneEl!: HTMLElement;
-  public lookJoystickKnobEl!: HTMLElement;
-  public touchMineBtn!: HTMLElement;
-  public touchPlaceBtn!: HTMLElement;
+  public joystickSprintRingEl!: HTMLElement;
+  public joystickSprintTagEl!: HTMLElement;
+  public touchActionRingEl!: HTMLElement;
   public touchJumpBtn!: HTMLElement;
+  public touchPlaceBtn!: HTMLElement;
   public touchDownBtn!: HTMLElement;
 
   private selectedSwapSlot: number | null = null;
@@ -188,31 +188,25 @@ export class GameUI {
 
       <!-- Touch Controls (Mobile / Tablet) -->
       <div class="touch-controls" id="touch-controls">
+        <div class="touch-mine-ring" id="touch-mine-ring" aria-hidden="true"></div>
         <div class="joystick-zone joystick-move" id="joystick-zone">
+          <div class="joystick-sprint-ring" id="joystick-sprint-ring" aria-hidden="true"></div>
           <div class="joystick-knob" id="joystick-knob"></div>
+          <span class="joystick-sprint-tag" id="joystick-sprint-tag">⚡ 蓄力快跑</span>
         </div>
         <div class="right-touch-cluster">
-          <div class="joystick-zone joystick-look" id="look-joystick-zone">
-            <div class="joystick-knob" id="look-joystick-knob"></div>
-          </div>
-          <div class="touch-actions">
-            <button class="touch-btn touch-btn-mine" id="touch-btn-mine">
-              <span class="t-icon">⛏️</span>
-              <span>挖掘</span>
-            </button>
-            <button class="touch-btn touch-btn-place" id="touch-btn-place">
-              <span class="t-icon">🧱</span>
-              <span>放置/领养</span>
-            </button>
-            <button class="touch-btn touch-btn-jump" id="touch-btn-jump">
-              <span class="t-icon">⬆️</span>
-              <span>跳跃</span>
-            </button>
-            <button class="touch-btn touch-btn-down" id="touch-btn-down">
-              <span class="t-icon">⬇️</span>
-              <span>下降</span>
-            </button>
-          </div>
+          <button class="touch-btn touch-btn-down" id="touch-btn-down" type="button">
+            <span class="t-icon">⬇️</span>
+            <span>下降</span>
+          </button>
+          <button class="touch-btn touch-btn-jump" id="touch-btn-jump" type="button">
+            <span class="t-icon">⬆️</span>
+            <span>跳跃</span>
+          </button>
+          <button class="touch-btn touch-btn-place" id="touch-btn-place" type="button">
+            <span class="t-icon">🧱</span>
+            <span>放置/领养</span>
+          </button>
         </div>
       </div>
 
@@ -417,11 +411,11 @@ export class GameUI {
 
     this.joystickZoneEl = this.root.querySelector('#joystick-zone')!;
     this.joystickKnobEl = this.root.querySelector('#joystick-knob')!;
-    this.lookJoystickZoneEl = this.root.querySelector('#look-joystick-zone')!;
-    this.lookJoystickKnobEl = this.root.querySelector('#look-joystick-knob')!;
-    this.touchMineBtn = this.root.querySelector('#touch-btn-mine')!;
-    this.touchPlaceBtn = this.root.querySelector('#touch-btn-place')!;
+    this.joystickSprintRingEl = this.root.querySelector('#joystick-sprint-ring')!;
+    this.joystickSprintTagEl = this.root.querySelector('#joystick-sprint-tag')!;
+    this.touchActionRingEl = this.root.querySelector('#touch-mine-ring')!;
     this.touchJumpBtn = this.root.querySelector('#touch-btn-jump')!;
+    this.touchPlaceBtn = this.root.querySelector('#touch-btn-place')!;
     this.touchDownBtn = this.root.querySelector('#touch-btn-down')!;
 
     this.root.querySelector('#touch-btn-inv')!.addEventListener('click', () => this.hooks.onOpenInventory());
