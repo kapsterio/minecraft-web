@@ -468,6 +468,8 @@ export class GameUI {
             <div class="aa-form-row">
               <label for="aa-cfg-daily">每日累计时长上限</label>
               <select id="aa-cfg-daily" class="aa-select">
+                <option value="10">10 分钟</option>
+                <option value="20">20 分钟</option>
                 <option value="30">30 分钟</option>
                 <option value="45">45 分钟</option>
                 <option value="60">60 分钟（推荐）</option>

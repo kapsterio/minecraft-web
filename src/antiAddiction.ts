@@ -329,7 +329,12 @@ export class AntiAddictionManager {
         const remaining = limitSec - this.todaySeconds;
         for (const thresholdMin of [10, 5, 1]) {
           const thresholdSec = thresholdMin * 60;
-          if (remaining <= thresholdSec && remaining > 0 && !this.warnedDailyThresholds.has(thresholdMin)) {
+          if (
+            limitSec > thresholdSec &&
+            remaining <= thresholdSec &&
+            remaining > 0 &&
+            !this.warnedDailyThresholds.has(thresholdMin)
+          ) {
             this.warnedDailyThresholds.add(thresholdMin);
             this.onWarning?.(
               `⏰ 温馨提示：今日剩余游戏时间不足 ${thresholdMin} 分钟，记得提前保存建筑哦！`,
@@ -386,11 +391,16 @@ export class AntiAddictionManager {
       this.inRestBreak ? Math.max(0, Math.ceil((this.restEndWallTime - Date.now()) / 1000)) : 0;
 
     let warningLevel: AntiAddictionStatus['warningLevel'] = 'normal';
+    const warnThresholdSec = dailyLimitSeconds > 0 && dailyLimitSeconds <= 600 ? 300 : 600;
+    const criticalThresholdSec = dailyLimitSeconds > 0 && dailyLimitSeconds <= 600 ? 120 : 180;
     if (!this.settings.enabled) {
       warningLevel = 'off';
-    } else if (lockReason !== 'none' || (remainingDailySeconds !== null && remainingDailySeconds <= 180)) {
+    } else if (
+      lockReason !== 'none' ||
+      (remainingDailySeconds !== null && remainingDailySeconds <= criticalThresholdSec)
+    ) {
       warningLevel = 'critical';
-    } else if (remainingDailySeconds !== null && remainingDailySeconds <= 600) {
+    } else if (remainingDailySeconds !== null && remainingDailySeconds <= warnThresholdSec) {
       warningLevel = 'warn';
     }
 
